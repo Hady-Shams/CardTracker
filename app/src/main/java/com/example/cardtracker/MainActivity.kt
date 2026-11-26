@@ -27,6 +27,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +111,7 @@ fun App(vm: MainViewModel = viewModel()) {
     val purchases by vm.purchases.collectAsState()
     val smsLog by vm.smsLog.collectAsState()
     val message by vm.message.collectAsState()
+    val senderList by vm.senders.collectAsState()
     val today = LocalDate.now()
     val summaries = cards.map { Calculator.summarize(it, purchases, today) }
 
@@ -121,7 +126,7 @@ fun App(vm: MainViewModel = viewModel()) {
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasSms = smsGranted(ctx)
-        if (hasSms) vm.importInbox()
+        if (hasSms) vm.openImport()
     }
 
     val snackbar = remember { SnackbarHostState() }
@@ -135,7 +140,7 @@ fun App(vm: MainViewModel = viewModel()) {
                 title = { Text("Card Tracker", fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TextButton(onClick = {
-                        if (hasSms) vm.importInbox() else permLauncher.launch(SMS_PERMISSIONS)
+                        if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
                     TextButton(onClick = { showLog = true }) { Text("SMS log") }
                 }
@@ -213,6 +218,14 @@ fun App(vm: MainViewModel = viewModel()) {
             onDelete = if (p != null) {
                 { vm.deletePurchase(p); purchaseTarget = null }
             } else null
+        )
+    }
+    senderList?.let { list ->
+        SenderPickerDialog(
+            senders = list,
+            cards = cards,
+            onCancel = { vm.closeImport() },
+            onConfirm = { mapping, days -> vm.applyMappingAndImport(mapping, days) }
         )
     }
     if (showLog) {
@@ -395,7 +408,7 @@ fun CardDialog(
             ) {
                 Field("Name (e.g. QNB)", name) { name = it }
                 Field("Last 4 digits (optional)", last4, KeyboardType.Number) { last4 = it.take(4) }
-                Field("SMS sender name (e.g. QNB)", sender) { sender = it }
+                Field("SMS senders (set by Import SMS, comma separated)", sender) { sender = it }
                 Field("Statement start day (e.g. 1 or 16)", startDay, KeyboardType.Number) { startDay = it }
                 Field("Last payment day (e.g. 26 or 1)", payDay, KeyboardType.Number) { payDay = it }
                 Field("Credit limit", limit, KeyboardType.Decimal) { limit = it }
@@ -546,5 +559,80 @@ fun SmsLogDialog(log: List<SmsLog>, onClear: () -> Unit, onDismiss: () -> Unit) 
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = { TextButton(onClick = onClear) { Text("Clear log") } }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SenderPickerDialog(
+    senders: List<SenderInfo>,
+    cards: List<Card>,
+    onCancel: () -> Unit,
+    onConfirm: (Map<String, Int?>, Int) -> Unit
+) {
+    // sender -> chosen card id (prefilled from what the cards already have)
+    val mapping = remember {
+        mutableStateMapOf<String, Int?>().apply {
+            senders.forEach { s -> put(s.address, SmsImporter.matchCards(cards, s.address).firstOrNull()?.id) }
+        }
+    }
+    var filter by remember { mutableStateOf("") }
+    var days by remember { mutableStateOf(30) }
+    val shown = senders.filter {
+        filter.isBlank() || it.address.contains(filter, true) || it.lastBody.contains(filter, true)
+    }
+
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Pick bank senders") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Choose which card each sender belongs to. Senders you leave on \"Not a card\" are ignored.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (cards.isEmpty()) {
+                    Text("Add a card first, then come back here.", color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(
+                    value = filter, onValueChange = { filter = it },
+                    label = { Text("Search sender or text") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Import last", style = MaterialTheme.typography.labelMedium)
+                    listOf(30, 60, 90).forEach { d ->
+                        FilterChip(selected = days == d, onClick = { days = d }, label = { Text("$d days") })
+                    }
+                }
+                LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (shown.isEmpty()) item { Text("No messages found in the last 90 days.") }
+                    items(shown, key = { it.address }) { s ->
+                        var open by remember { mutableStateOf(false) }
+                        val chosen = cards.firstOrNull { it.id == mapping[s.address] }
+                        Column {
+                            Text("${s.address}  (${s.count})", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                s.lastBody.replace("\n", " ").take(110),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            androidx.compose.foundation.layout.Box {
+                                OutlinedButton(onClick = { open = true }) { Text(chosen?.label ?: "Not a card") }
+                                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                                    DropdownMenuItem(text = { Text("Not a card") }, onClick = { mapping[s.address] = null; open = false })
+                                    cards.forEach { c ->
+                                        DropdownMenuItem(text = { Text(c.label) }, onClick = { mapping[s.address] = c.id; open = false })
+                                    }
+                                }
+                            }
+                            HorizontalDivider(Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(mapping.toMap(), days) }) { Text("Save & import") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
     )
 }

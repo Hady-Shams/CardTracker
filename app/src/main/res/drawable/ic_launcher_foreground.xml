@@ -1,0 +1,22 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- card body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,38 H76 A4,4 0 0 1 80,42 V66 A4,4 0 0 1 76,70 H32 A4,4 0 0 1 28,66 V42 A4,4 0 0 1 32,38 Z" />
+    <!-- magnetic stripe -->
+    <path
+        android:fillColor="#134E4A"
+        android:pathData="M28,45 H80 V51 H28 Z" />
+    <!-- chip -->
+    <path
+        android:fillColor="#F5B83D"
+        android:pathData="M33,57 H43 A1.5,1.5 0 0 1 44.5,58.5 V62.5 A1.5,1.5 0 0 1 43,64 H33 A1.5,1.5 0 0 1 31.5,62.5 V58.5 A1.5,1.5 0 0 1 33,57 Z" />
+    <!-- number dashes -->
+    <path
+        android:fillColor="#90A4AE"
+        android:pathData="M54,60 H62 V62.5 H54 Z M65,60 H75 V62.5 H65 Z" />
+</vector>

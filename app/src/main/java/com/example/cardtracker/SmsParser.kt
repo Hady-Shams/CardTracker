@@ -84,18 +84,46 @@ object SmsParser {
     }
 }
 
+data class SenderInfo(val address: String, val count: Int, val lastBody: String, val lastDate: Long)
+
+data class ImportStats(
+    val scanned: Int = 0,
+    val added: Int = 0,
+    val duplicate: Int = 0,
+    val unparsed: Int = 0,
+    val ignored: Int = 0,
+    val otherSenders: Int = 0
+) {
+    fun describe(days: Int): String =
+        if (scanned == 0) {
+            "No messages from the selected senders in the last $days days" +
+                (if (otherSenders > 0) " ($otherSenders messages from other senders were skipped)" else "") +
+                ". Check the sender-to-card mapping."
+        } else {
+            "Scanned $scanned messages: $added added, $duplicate already imported, " +
+                "$unparsed not recognized, $ignored ignored (OTP, refund...)." +
+                (if (unparsed > 0) " Open SMS log to see the unrecognized ones." else "")
+        }
+}
+
 object SmsImporter {
     enum class Result { ADDED, DUPLICATE, UNPARSED, IGNORED, NO_CARD }
 
     private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
-    /** Finds the card this message belongs to, based on the card's "SMS sender name". */
+    /** A card's smsSender can hold several senders separated by commas. */
+    fun senderList(card: Card): List<String> =
+        card.smsSender.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** Cards whose sender list contains this sender (exact match, or a typed name inside the sender). */
     fun matchCards(cards: List<Card>, sender: String): List<Card> {
         val n = norm(sender)
         if (n.isEmpty()) return emptyList()
         return cards.filter { c ->
-            val cs = c.smsSender?.let { norm(it) }.orEmpty()
-            cs.isNotEmpty() && (n == cs || n.contains(cs) || cs.contains(n))
+            senderList(c).any { entry ->
+                val cs = norm(entry)
+                cs.isNotEmpty() && (n == cs || (cs.length >= 3 && n.contains(cs)))
+            }
         }
     }
 
@@ -116,7 +144,7 @@ object SmsImporter {
             return if (status == "IGNORED") Result.IGNORED else Result.UNPARSED
         }
 
-        // Several cards from the same bank: pick by last 4 digits when the message has them.
+        // Several cards from the same sender: pick by last 4 digits when the message has them.
         val card = matches.firstOrNull { parsed.last4 != null && it.last4 == parsed.last4 }
             ?: matches.firstOrNull { it.last4 == null }
             ?: matches.first()
@@ -137,10 +165,8 @@ object SmsImporter {
         return if (dup) Result.DUPLICATE else Result.ADDED
     }
 
-    /** Reads the SMS inbox for the last [days] days and imports matching messages. Returns number added. */
-    suspend fun importInbox(ctx: Context, days: Int = 30): Int {
+    private fun readInbox(ctx: Context, days: Int): List<Triple<String, String, Long>> {
         val since = System.currentTimeMillis() - days * 24L * 3600 * 1000
-        var added = 0
         val rows = mutableListOf<Triple<String, String, Long>>()
         ctx.contentResolver.query(
             Uri.parse("content://sms/inbox"),
@@ -151,9 +177,32 @@ object SmsImporter {
                 rows += Triple(c.getString(0) ?: "", c.getString(1) ?: "", c.getLong(2))
             }
         }
-        for ((a, b, d) in rows) {
-            if (handle(ctx, a, b, d) == Result.ADDED) added++
+        return rows
+    }
+
+    /** Every sender found in the inbox over the last [days] days, newest first. */
+    fun listSenders(ctx: Context, days: Int): List<SenderInfo> =
+        readInbox(ctx, days)
+            .filter { it.first.isNotBlank() }
+            .groupBy { it.first }
+            .map { (addr, msgs) ->
+                val last = msgs.maxByOrNull { it.third }!!
+                SenderInfo(addr, msgs.size, last.second, last.third)
+            }
+            .sortedByDescending { it.lastDate }
+
+    /** Imports inbox messages of the last [days] days from senders that are mapped to a card. */
+    suspend fun importInbox(ctx: Context, days: Int = 30): ImportStats {
+        var st = ImportStats()
+        for ((a, b, d) in readInbox(ctx, days)) {
+            when (handle(ctx, a, b, d)) {
+                Result.ADDED -> st = st.copy(scanned = st.scanned + 1, added = st.added + 1)
+                Result.DUPLICATE -> st = st.copy(scanned = st.scanned + 1, duplicate = st.duplicate + 1)
+                Result.UNPARSED -> st = st.copy(scanned = st.scanned + 1, unparsed = st.unparsed + 1)
+                Result.IGNORED -> st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1)
+                Result.NO_CARD -> st = st.copy(otherSenders = st.otherSenders + 1)
+            }
         }
-        return added
+        return st
     }
 }
