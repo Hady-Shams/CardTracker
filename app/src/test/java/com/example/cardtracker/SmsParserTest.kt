@@ -1,0 +1,30 @@
+package com.example.cardtracker
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class SmsParserTest {
+    @Test fun qnb1() {
+        val t = SmsParser.parse("Your Credit Card ****6264 had a Successful transaction of EGP 519.99 @Google Orecraft Orc M, your available bal.EGP 15673.67. For Inquiries call 19700.")
+        assertNotNull(t)
+        assertEquals(519.99, t!!.amount, 0.001)
+        assertEquals("Google Orecraft Orc M", t.merchant)
+        assertEquals("6264", t.last4)
+    }
+    @Test fun qnb2() {
+        val t = SmsParser.parse("Your Credit Card ****6264 had a Successful transaction of EGP 126.3 @DiDi, your available bal.EGP 14946.36. For Inquiries call 19700.")
+        assertEquals(126.3, t!!.amount, 0.001)
+        assertEquals("DiDi", t.merchant)
+    }
+    @Test fun valu() {
+        val t = SmsParser.parse("تم قبول خطتك مع ڤاليو لدفع 398.0 من amazon Retail Ecommerce")
+        assertEquals(398.0, t!!.amount, 0.001)
+        assertEquals("valU: amazon Retail Ecommerce", t.merchant)
+        assertNull(t.last4)
+    }
+    @Test fun otpIgnored() {
+        assertNull(SmsParser.parse("Your OTP is 123456 for transaction of EGP 100"))
+    }
+}
