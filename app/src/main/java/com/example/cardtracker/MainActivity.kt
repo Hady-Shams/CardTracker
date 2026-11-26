@@ -92,8 +92,20 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        var unlocked = false
+        var suppress = false
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!suppress) unlocked = false
+        DueWidget.refresh(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Reminders.schedule(this)
         setContent {
             val dark = isSystemInDarkTheme()
             val scheme = when {
@@ -103,7 +115,16 @@ class MainActivity : ComponentActivity() {
                 else -> lightColorScheme()
             }
             MaterialTheme(colorScheme = scheme) {
-                Surface(Modifier.fillMaxSize()) { App() }
+                Surface(Modifier.fillMaxSize()) {
+                    val c = LocalContext.current
+                    var locked by remember { mutableStateOf(Prefs.lock(c) && !unlocked) }
+                    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+                        if (Prefs.lock(c) && !unlocked) locked = true
+                        suppress = false
+                    }
+                    if (locked) LockScreen(onUnlocked = { unlocked = true; locked = false })
+                    else App(onLockChanged = { on -> unlocked = true; if (!on) locked = false })
+                }
             }
         }
     }
@@ -121,7 +142,7 @@ private fun smsGranted(ctx: android.content.Context) = SMS_PERMISSIONS.all {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App(vm: MainViewModel = viewModel()) {
+fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val cards by vm.cards.collectAsState()
     val purchases by vm.purchases.collectAsState()
@@ -156,6 +177,19 @@ fun App(vm: MainViewModel = viewModel()) {
     var expandedId by remember { mutableStateOf<Int?>(null) }
     var dueTarget by remember { mutableStateOf<Card?>(null) }
     var showTrash by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showStats by remember { mutableStateOf(false) }
+    var showCal by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
+    var pendingRestore by remember { mutableStateOf<Uri?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let { vm.exportTo(it) }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pendingRestore = uri
+    }
     var hasSms by remember { mutableStateOf(smsGranted(ctx)) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasSms = smsGranted(ctx) }
@@ -179,6 +213,15 @@ fun App(vm: MainViewModel = viewModel()) {
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
                     TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.isNotEmpty()) " (${trash.size})" else "") }
+                    Box {
+                        TextButton(onClick = { menuOpen = true }) { Text("More") }
+                        androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            listOf("Search" to { showSearch = true }, "Calendar" to { showCal = true },
+                                "Stats" to { showStats = true }, "Settings" to { showSettings = true }).forEach { (t, a) ->
+                                androidx.compose.material3.DropdownMenuItem(text = { Text(t) }, onClick = { menuOpen = false; a() })
+                            }
+                        }
+                    }
                 }
             )
         },
@@ -192,7 +235,14 @@ fun App(vm: MainViewModel = viewModel()) {
     ) { pad ->
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize().padding(pad),
+            modifier = Modifier.fillMaxSize().padding(pad).pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        if (ev.changes.any { it.pressed && !it.previousPressed }) snackbar.currentSnackbarData?.dismiss()
+                    }
+                }
+            },
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -209,6 +259,7 @@ fun App(vm: MainViewModel = viewModel()) {
                 }
             }
             item(key = "totals") { Totals(summaries) }
+            if (budget > 0) item(key = "budget") { BudgetCard(budget, purchases) }
             if (cards.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -269,7 +320,9 @@ fun App(vm: MainViewModel = viewModel()) {
                     onTrashPurchase = { p ->
                         vm.trashPurchase(p)
                         scope.launch {
-                            val r = snackbar.showSnackbar("Moved to Trash", actionLabel = "Undo")
+                            val r = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                                snackbar.showSnackbar("Moved to Trash", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                            }
                             if (r == SnackbarResult.ActionPerformed) vm.restorePurchase(p)
                         }
                     },
@@ -330,6 +383,32 @@ fun App(vm: MainViewModel = viewModel()) {
             onSave = { vm.saveCard(it); dueTarget = null }
         )
     }
+    if (showStats) StatsDialog(cards, purchases) { showStats = false }
+    if (showCal) CalendarDialog(cards, purchases) { showCal = false }
+    if (showSearch) SearchDialog(cards, purchases, onOpen = { c, p -> purchaseTarget = c to p }, onClose = { showSearch = false })
+    if (showSettings) SettingsDialog(
+        onClose = { showSettings = false },
+        onBudgetSaved = { budget = Prefs.budget(ctx) },
+        onExport = {
+            MainActivity.suppress = true
+            exportLauncher.launch("CardTracker-backup-${LocalDate.now()}.json")
+        },
+        onRestorePicked = {
+            MainActivity.suppress = true
+            restoreLauncher.launch(arrayOf("*/*"))
+        },
+        onLockChanged = onLockChanged,
+        toast = { vm.message.value = it }
+    )
+    pendingRestore?.let { uri ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("Restore backup?") },
+            text = { Text("This replaces ALL cards and purchases in the app with the ones in the file.") },
+            confirmButton = { TextButton(onClick = { vm.restoreFrom(uri); pendingRestore = null }) { Text("Restore") } },
+            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
+        )
+    }
     if (showTrash) {
         TrashDialog(
             trash = trash,
@@ -386,7 +465,10 @@ fun Totals(list: List<CardSummary>) {
                 Stat("Owed", money(list.sumOf { it.remaining }), Modifier.weight(1f))
                 Stat("Available", money(list.sumOf { it.available }), Modifier.weight(1f))
             }
-            Stat("Next payments total", money(list.sumOf { it.dueAmount }))
+            Row(Modifier.fillMaxWidth()) {
+                Stat("Total credit limit", money(list.sumOf { it.card.creditLimit }), Modifier.weight(1f))
+                Stat("Next payments total", money(list.sumOf { it.dueAmount }), Modifier.weight(1f))
+            }
         }
     }
 }
@@ -414,7 +496,19 @@ fun CardItem(
             }
 
             val used = if (s.card.creditLimit > 0) (s.remaining / s.card.creditLimit).toFloat().coerceIn(0f, 1f) else 0f
-            LinearProgressIndicator(progress = { used }, modifier = Modifier.fillMaxWidth())
+            LinearProgressIndicator(
+                progress = { used }, modifier = Modifier.fillMaxWidth(),
+                color = when {
+                    used >= 0.9f -> MaterialTheme.colorScheme.error
+                    used >= 0.7f -> androidx.compose.ui.graphics.Color(0xFFF9A825)
+                    else -> MaterialTheme.colorScheme.primary
+                }
+            )
+            Text(
+                "Limit used: ${(used * 100).toInt()}%" + if (used >= 0.7f) " - high" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (used >= 0.9f) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             Row(Modifier.fillMaxWidth()) {
                 Stat("Limit", money(s.card.creditLimit), Modifier.weight(1f))
@@ -456,8 +550,42 @@ fun CardItem(
 
             if (expanded) {
                 if (purchases.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                purchases.forEach { p ->
-                    key(p.id) { PurchaseRow(p, onEditPurchase, onTrashPurchase) }
+                Calculator.groupPurchases(s.card, purchases).forEach { g ->
+                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    g.items.forEach { p ->
+                        key(p.id) { PurchaseRow(p, onEditPurchase, onTrashPurchase) }
+                    }
+                }
+            }
+
+            var showMonths by remember { mutableStateOf(false) }
+            var showPaid by remember { mutableStateOf(false) }
+            TextButton(onClick = { showMonths = !showMonths }) { Text(if (showMonths) "Hide months" else "Debt by month") }
+            if (showMonths) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    androidx.compose.material3.Switch(checked = showPaid, onCheckedChange = { showPaid = it })
+                    Text("  Show paid months", style = MaterialTheme.typography.bodyMedium)
+                }
+                val rows = Calculator.monthly(s.card, purchases, showPaid)
+                if (rows.isEmpty()) Text("Nothing owed", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                rows.forEach { r ->
+                    val late = !r.paid && r.date.isBefore(today)
+                    val col = when {
+                        r.paid -> MaterialTheme.colorScheme.onSurfaceVariant
+                        late -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${r.date}" + if (r.paid) " (paid)" else if (late) " (overdue)" else "", color = col)
+                        Text(money(r.amount), color = col, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (rows.any { !it.paid }) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Total owed", fontWeight = FontWeight.SemiBold)
+                        Text(money(rows.filter { !it.paid }.sumOf { it.amount }), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -707,7 +835,10 @@ fun PurchaseDialog(
     val autoInst: Double? = if (amountV != null && monthsV != null && monthsV > 1) ceil(amountV / monthsV) else null
     var instText by remember { mutableStateOf(initial?.installmentAmount?.let { numText(it) } ?: "") }
     var refundText by remember { mutableStateOf(if ((initial?.refunded ?: 0.0) > 0) numText(initial!!.refunded) else "") }
-    var instEdited by remember { mutableStateOf(initial?.installmentAmount != null) }
+    var instEdited by remember {
+        val st = initial?.installmentAmount
+        mutableStateOf(st != null && st != ceil(initial.amount / initial.months.coerceAtLeast(1)))
+    }
     val instShown = if (instEdited) instText else (autoInst?.let { numText(it) } ?: "")
     val effective = parseDate(settlement.ifBlank { purchaseDate })
 
@@ -784,3 +915,28 @@ fun PurchaseDialog(
 }
 
 private fun numText(d: Double): String = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+
+
+@Composable
+fun LockScreen(onUnlocked: () -> Unit) {
+    val ctx = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) onUnlocked()
+    }
+    fun ask() {
+        val km = ctx.getSystemService(android.content.Context.KEYGUARD_SERVICE) as android.app.KeyguardManager
+        @Suppress("DEPRECATION")
+        val i = km.createConfirmDeviceCredentialIntent("Card Tracker", "Unlock to see your cards")
+        if (i == null) onUnlocked() else launcher.launch(i)
+    }
+    LaunchedEffect(Unit) { ask() }
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("Card Tracker is locked", style = MaterialTheme.typography.titleLarge)
+        androidx.compose.foundation.layout.Spacer(Modifier.padding(top = 16.dp))
+        Button(onClick = { ask() }) { Text("Unlock") }
+    }
+}

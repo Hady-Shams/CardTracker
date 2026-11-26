@@ -3,6 +3,8 @@ package com.example.cardtracker
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -126,6 +128,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message.value = stats.describe(days)
         } catch (e: SecurityException) {
             message.value = "SMS permission is missing"
+        }
+    }
+
+    // ----- backup -----
+
+    fun exportTo(uri: Uri) = viewModelScope.launch {
+        try {
+            withContext(Dispatchers.IO) {
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything())
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
+            }
+            message.value = "Backup saved"
+        } catch (e: Exception) {
+            message.value = "Backup failed: ${e.message}"
+        }
+    }
+
+    fun restoreFrom(uri: Uri) = viewModelScope.launch {
+        try {
+            val (cs, ps) = withContext(Dispatchers.IO) {
+                val text = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
+                Backup.parse(text)
+            }
+            withContext(Dispatchers.IO) {
+                db.withTransaction {
+                    db.purchaseDao().deleteAll()
+                    db.cardDao().deleteAll()
+                    cs.forEach { db.cardDao().insert(it) }
+                    ps.forEach { db.purchaseDao().insert(it) }
+                }
+            }
+            message.value = "Restored ${cs.size} cards and ${ps.size} purchases"
+        } catch (e: Exception) {
+            message.value = "Restore failed, nothing changed: ${e.message}"
         }
     }
 }

@@ -1,0 +1,67 @@
+package com.example.cardtracker
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+object Backup {
+    fun toJson(cards: List<Card>, purchases: List<Purchase>): String {
+        val root = JSONObject()
+        root.put("app", "CardTracker")
+        root.put("format", 1)
+        val ca = JSONArray()
+        cards.forEach { c ->
+            ca.put(JSONObject().apply {
+                put("id", c.id); put("name", c.name); put("last4", c.last4 ?: JSONObject.NULL)
+                put("smsSender", c.smsSender ?: JSONObject.NULL)
+                put("cycleStartDay", c.cycleStartDay); put("lastPayDay", c.lastPayDay)
+                put("creditLimit", c.creditLimit); put("dueOverride", c.dueOverride ?: JSONObject.NULL)
+                put("sortOrder", c.sortOrder)
+            })
+        }
+        val pa = JSONArray()
+        purchases.forEach { p ->
+            pa.put(JSONObject().apply {
+                put("id", p.id); put("cardId", p.cardId); put("amount", p.amount)
+                put("purchaseDate", p.purchaseDate); put("settlementDate", p.settlementDate ?: JSONObject.NULL)
+                put("description", p.description); put("months", p.months)
+                put("paidInstallments", p.paidInstallments); put("delayReason", p.delayReason ?: JSONObject.NULL)
+                put("smsKey", p.smsKey ?: JSONObject.NULL)
+                put("installmentAmount", p.installmentAmount ?: JSONObject.NULL)
+                put("deletedAt", p.deletedAt ?: JSONObject.NULL)
+                put("refunded", p.refunded)
+            })
+        }
+        root.put("cards", ca); root.put("purchases", pa)
+        return root.toString(2)
+    }
+
+    private fun JSONObject.str(k: String): String? = if (isNull(k)) null else getString(k)
+
+    fun parse(text: String): Pair<List<Card>, List<Purchase>> {
+        val root = JSONObject(text)
+        require(root.optString("app") == "CardTracker") { "Not a Card Tracker backup" }
+        val cards = (0 until root.getJSONArray("cards").length()).map { i ->
+            val o = root.getJSONArray("cards").getJSONObject(i)
+            Card(
+                id = o.getInt("id"), name = o.getString("name"), last4 = o.str("last4"),
+                smsSender = o.str("smsSender"), cycleStartDay = o.getInt("cycleStartDay"),
+                lastPayDay = o.getInt("lastPayDay"), creditLimit = o.getDouble("creditLimit"),
+                dueOverride = o.str("dueOverride"), sortOrder = o.optInt("sortOrder", 0)
+            )
+        }
+        val ps = (0 until root.getJSONArray("purchases").length()).map { i ->
+            val o = root.getJSONArray("purchases").getJSONObject(i)
+            Purchase(
+                id = o.getInt("id"), cardId = o.getInt("cardId"), amount = o.getDouble("amount"),
+                purchaseDate = o.getString("purchaseDate"), settlementDate = o.str("settlementDate"),
+                description = o.optString("description", ""), months = o.optInt("months", 1),
+                paidInstallments = o.optInt("paidInstallments", 0), delayReason = o.str("delayReason"),
+                smsKey = o.str("smsKey"),
+                installmentAmount = if (o.isNull("installmentAmount")) null else o.getDouble("installmentAmount"),
+                deletedAt = if (o.isNull("deletedAt")) null else o.getLong("deletedAt"),
+                refunded = o.optDouble("refunded", 0.0)
+            )
+        }
+        return cards to ps
+    }
+}

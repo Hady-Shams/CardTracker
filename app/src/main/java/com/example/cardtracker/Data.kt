@@ -76,6 +76,9 @@ interface CardDao {
 
     @Query("SELECT * FROM cards ORDER BY sortOrder, id")
     suspend fun all(): List<Card>
+
+    @Query("DELETE FROM cards")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -94,6 +97,15 @@ interface PurchaseDao {
 
     @Query("DELETE FROM purchases WHERE deletedAt IS NOT NULL")
     suspend fun emptyTrash()
+
+    @Query("SELECT * FROM purchases WHERE deletedAt IS NULL")
+    suspend fun allActive(): List<Purchase>
+
+    @Query("SELECT * FROM purchases")
+    suspend fun everything(): List<Purchase>
+
+    @Query("DELETE FROM purchases")
+    suspend fun deleteAll()
 }
 
 // ---------- Database ----------

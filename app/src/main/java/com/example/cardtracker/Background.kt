@@ -1,0 +1,146 @@
+package com.example.cardtracker
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.widget.RemoteViews
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.runBlocking
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+/** Small settings kept on the phone. */
+object Prefs {
+    private fun p(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    fun budget(c: Context): Double = p(c).getFloat("budget", 0f).toDouble()
+    fun setBudget(c: Context, v: Double) = p(c).edit().putFloat("budget", v.toFloat()).apply()
+    fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)
+    fun setReminders(c: Context, v: Boolean) = p(c).edit().putBoolean("reminders", v).apply()
+    fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
+    fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
+}
+
+object Reminders {
+    private fun pending(c: Context): PendingIntent = PendingIntent.getBroadcast(
+        c, 77, Intent(c, ReminderReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    /** Schedules the next check at about 9:00 tomorrow or today (whichever is next). */
+    fun schedule(c: Context) {
+        val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        if (!Prefs.reminders(c)) { am.cancel(pending(c)); return }
+        var at = LocalDateTime.now().withHour(9).withMinute(0).withSecond(0).withNano(0)
+        if (!at.isAfter(LocalDateTime.now())) at = at.plusDays(1)
+        val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pending(c))
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        val pr = goAsync()
+        Thread {
+            try {
+                if (Prefs.reminders(context)) check(context)
+            } catch (_: Exception) {
+            } finally {
+                Reminders.schedule(context)
+                pr.finish()
+            }
+        }.start()
+    }
+
+    private fun check(c: Context) {
+        val db = AppDatabase.get(c)
+        val cards = runBlocking { db.cardDao().all() }
+        val purchases = runBlocking { db.purchaseDao().allActive() }
+        val today = LocalDate.now()
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel("due", "Payment reminders", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        for (card in cards) {
+            val s = Calculator.summarize(card, purchases, today)
+            val d = s.dueDate ?: continue
+            val days = ChronoUnit.DAYS.between(today, d)
+            if (days != 3L && days != 1L && days != 0L) continue
+            val whenText = if (days == 0L) "today" else "in $days day" + if (days > 1) "s" else ""
+            val open = PendingIntent.getActivity(
+                c, card.id, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val n = NotificationCompat.Builder(c, "due")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("${card.label}: payment due $whenText")
+                .setContentText("${money(s.dueAmount)} by $d")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            try { NotificationManagerCompat.from(c).notify(1000 + card.id, n) } catch (_: SecurityException) {}
+        }
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        Reminders.schedule(context)
+        DueWidget.refresh(context)
+    }
+}
+
+class DueWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        val pr = goAsync()
+        Thread {
+            try { update(context, manager, ids) } catch (_: Exception) {} finally { pr.finish() }
+        }.start()
+    }
+
+    companion object {
+        fun refresh(c: Context) {
+            val m = AppWidgetManager.getInstance(c)
+            val ids = m.getAppWidgetIds(ComponentName(c, DueWidget::class.java))
+            if (ids.isEmpty()) return
+            Thread { try { update(c, m, ids) } catch (_: Exception) {} }.start()
+        }
+
+        private fun update(c: Context, m: AppWidgetManager, ids: IntArray) {
+            val db = AppDatabase.get(c)
+            val cards = runBlocking { db.cardDao().all() }
+            val purchases = runBlocking { db.purchaseDao().allActive() }
+            val today = LocalDate.now()
+            val next = cards.map { Calculator.summarize(it, purchases, today) }
+                .filter { it.dueDate != null }.minByOrNull { it.dueDate!! }
+            val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            for (id in ids) {
+                val v = RemoteViews(c.packageName, R.layout.widget_due)
+                if (next == null) {
+                    v.setTextViewText(R.id.w_title, "Card Tracker")
+                    v.setTextViewText(R.id.w_amount, "Nothing due")
+                    v.setTextViewText(R.id.w_sub, "")
+                } else {
+                    val days = ChronoUnit.DAYS.between(today, next.dueDate)
+                    v.setTextViewText(R.id.w_title, "Next payment: " + next.card.label)
+                    v.setTextViewText(R.id.w_amount, money(next.dueAmount))
+                    v.setTextViewText(
+                        R.id.w_sub,
+                        "by ${next.dueDate}  (" + (if (days < 0) "overdue ${-days}d" else if (days == 0L) "today" else "$days days") + ")"
+                    )
+                }
+                v.setOnClickPendingIntent(R.id.w_root, open)
+                m.updateAppWidget(id, v)
+            }
+        }
+    }
+}

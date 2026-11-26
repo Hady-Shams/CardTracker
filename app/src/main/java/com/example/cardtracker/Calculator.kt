@@ -107,4 +107,43 @@ object Calculator {
             overridden = shownDue != dueDate
         )
     }
+
+    data class MonthRow(val date: LocalDate, val amount: Double, val paid: Boolean)
+    data class Group(val title: String, val items: List<Purchase>)
+
+    /** Debt per pay date. Unpaid by default; paid history optional. */
+    fun monthly(card: Card, purchases: List<Purchase>, includePaid: Boolean): List<MonthRow> {
+        val rows = mutableListOf<MonthRow>()
+        purchases.filter { it.cardId == card.id }.forEach { p ->
+            unpaidAmounts(p).forEachIndexed { j, a ->
+                if (a > 0.000001) rows.add(MonthRow(installmentPayDate(card, p, p.paidInstallments + j), a, false))
+            }
+            if (includePaid) {
+                for (k in 0 until p.paidInstallments.coerceAtMost(p.months.coerceAtLeast(1))) {
+                    rows.add(MonthRow(installmentPayDate(card, p, k), installmentOf(p), true))
+                }
+            }
+        }
+        return rows.groupBy { it.date to it.paid }
+            .map { (k, v) -> MonthRow(k.first, v.sumOf { it.amount }, k.second) }
+            .sortedWith(compareBy({ it.date }, { it.paid }))
+    }
+
+    /** Purchases grouped by the pay date they are paid with next, earliest first; fully paid last. */
+    fun groupPurchases(card: Card, purchases: List<Purchase>): List<Group> {
+        val withDate = purchases.map { p ->
+            val amts = unpaidAmounts(p)
+            val next = if (amts.any { it > 0.000001 }) installmentPayDate(card, p, p.paidInstallments + amts.indexOfFirst { it > 0.000001 }) else null
+            p to next
+        }
+        val groups = mutableListOf<Group>()
+        withDate.filter { it.second != null }.groupBy { it.second!! }.toSortedMap().forEach { (d, list) ->
+            val total = list.sumOf { (p, _) -> unpaidAmounts(p).firstOrNull { it > 0.000001 } ?: 0.0 }
+            val items = list.map { it.first }.sortedWith(compareBy({ effectiveDate(it) }, { it.id }))
+            groups.add(Group("Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", " + String.format(java.util.Locale.US, "%,.2f", total), items))
+        }
+        val done = withDate.filter { it.second == null }.map { it.first }.sortedWith(compareByDescending<Purchase> { effectiveDate(it) })
+        if (done.isNotEmpty()) groups.add(Group("Fully paid (${done.size})", done))
+        return groups
+    }
 }
