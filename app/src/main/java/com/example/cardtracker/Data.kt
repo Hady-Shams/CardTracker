@@ -1,6 +1,7 @@
 package com.example.cardtracker
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
@@ -25,10 +26,12 @@ data class Card(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
     val name: String,
     val last4: String? = null,
-    val smsSender: String? = null,
+    val smsSender: String? = null,    // one or more SMS senders, comma separated
     val cycleStartDay: Int,   // statement period starts on this day (1 or 16)
     val lastPayDay: Int,      // last day to pay (26 or 1)
-    val creditLimit: Double
+    val creditLimit: Double,
+    val dueOverride: String? = null,  // yyyy-MM-dd, replaces the next due date until marked paid
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0   // position on the main screen
 )
 
 val Card.label: String
@@ -54,16 +57,10 @@ data class Purchase(
     val months: Int = 1,                 // 1 = normal purchase, >1 = installments
     val paidInstallments: Int = 0,
     val delayReason: String? = null,
-    val smsKey: String? = null           // set when imported from an SMS (used for dedupe)
-)
-
-@Entity(tableName = "sms_log")
-data class SmsLog(
-    @PrimaryKey(autoGenerate = true) val id: Int = 0,
-    val sender: String,
-    val body: String,
-    val receivedAt: Long,
-    val status: String          // ADDED, UNPARSED, IGNORED, DUPLICATE
+    val smsKey: String? = null,          // set when imported from an SMS (used for dedupe)
+    val installmentAmount: Double? = null, // monthly installment; null = amount / months
+    val deletedAt: Long? = null,         // set when moved to Trash
+    @ColumnInfo(defaultValue = "0") val refunded: Double = 0.0  // total refunded so far (full or partial)
 )
 
 // ---------- DAOs ----------
@@ -74,10 +71,10 @@ interface CardDao {
     @Update suspend fun update(card: Card)
     @Delete suspend fun delete(card: Card)
 
-    @Query("SELECT * FROM cards ORDER BY id")
+    @Query("SELECT * FROM cards ORDER BY sortOrder, id")
     fun observeAll(): Flow<List<Card>>
 
-    @Query("SELECT * FROM cards ORDER BY id")
+    @Query("SELECT * FROM cards ORDER BY sortOrder, id")
     suspend fun all(): List<Card>
 }
 
@@ -89,22 +86,14 @@ interface PurchaseDao {
     @Update suspend fun updateAll(purchases: List<Purchase>)
     @Delete suspend fun delete(purchase: Purchase)
 
-    @Query("SELECT * FROM purchases ORDER BY purchaseDate DESC, id DESC")
+    @Query("SELECT * FROM purchases WHERE deletedAt IS NULL ORDER BY purchaseDate DESC, id DESC")
     fun observeAll(): Flow<List<Purchase>>
-}
 
-@Dao
-interface SmsLogDao {
-    @Insert suspend fun insert(log: SmsLog)
+    @Query("SELECT * FROM purchases WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrash(): Flow<List<Purchase>>
 
-    @Query("SELECT * FROM sms_log ORDER BY receivedAt DESC, id DESC LIMIT 200")
-    fun observeRecent(): Flow<List<SmsLog>>
-
-    @Query("DELETE FROM sms_log")
-    suspend fun clear()
-
-    @Query("DELETE FROM sms_log WHERE id NOT IN (SELECT id FROM sms_log ORDER BY receivedAt DESC, id DESC LIMIT 300)")
-    suspend fun trim()
+    @Query("DELETE FROM purchases WHERE deletedAt IS NOT NULL")
+    suspend fun emptyTrash()
 }
 
 // ---------- Database ----------
@@ -122,11 +111,21 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, SmsLog::class], version = 2, exportSchema = false)
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE purchases ADD COLUMN refunded REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE cards ADD COLUMN dueOverride TEXT")
+        db.execSQL("ALTER TABLE cards ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE purchases ADD COLUMN installmentAmount REAL")
+        db.execSQL("ALTER TABLE purchases ADD COLUMN deletedAt INTEGER")
+        db.execSQL("DROP TABLE IF EXISTS sms_log")
+    }
+}
+
+@Database(entities = [Card::class, Purchase::class], version = 3, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
-    abstract fun smsLogDao(): SmsLogDao
 
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
@@ -137,7 +136,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
             }
     }
 }

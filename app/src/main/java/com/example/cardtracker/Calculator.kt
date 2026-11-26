@@ -10,10 +10,37 @@ data class CardSummary(
     val dueDate: LocalDate?,        // nearest unpaid pay date
     val dueAmount: Double,          // what to pay on dueDate
     val dueItems: List<Purchase>,   // purchases that have an installment due on dueDate
-    val overdue: Boolean
+    val overdue: Boolean,
+    val overridden: Boolean = false   // dueDate was changed by hand on the card
 )
 
 object Calculator {
+
+    /** Amount paid each month for this purchase (the full amount when it is not an installment). */
+    fun installmentOf(p: Purchase): Double {
+        val m = p.months.coerceAtLeast(1)
+        return if (m > 1) (p.installmentAmount ?: (p.amount / m)) else p.amount
+    }
+
+    /**
+     * Amounts of the installments that are still unpaid (index 0 = next one),
+     * after taking off refunds. A refund is taken from the last installments first.
+     * A refund bigger than what is still unpaid has no effect on future payments.
+     */
+    fun unpaidAmounts(p: Purchase): List<Double> {
+        val m = p.months.coerceAtLeast(1)
+        val count = (m - p.paidInstallments).coerceAtLeast(0)
+        val amounts = MutableList(count) { installmentOf(p) }
+        var refund = p.refunded.coerceAtLeast(0.0)
+        var i = amounts.size - 1
+        while (refund > 0.0 && i >= 0) {
+            val take = minOf(refund, amounts[i])
+            amounts[i] = amounts[i] - take
+            refund -= take
+            i--
+        }
+        return amounts
+    }
 
     private fun startOf(card: Card, ym: YearMonth): LocalDate =
         ym.atDay(minOf(card.cycleStartDay, ym.lengthOfMonth()))
@@ -26,7 +53,8 @@ object Calculator {
         val nextStart = startOf(card, YearMonth.from(start).plusMonths(1))
         return nextStart.minusDays(1)
     }
-/** First pay day that comes after the statement closes. */
+
+    /** First pay day that comes after the statement closes. */
     fun firstPayDate(card: Card, d: LocalDate): LocalDate {
         val close = statementClose(card, d)
         val ym = YearMonth.from(close)
@@ -49,31 +77,34 @@ object Calculator {
         return ym.atDay(minOf(card.lastPayDay, ym.lengthOfMonth()))
     }
 
+    private data class Due(val purchase: Purchase, val date: LocalDate, val amount: Double)
+
     fun summarize(card: Card, purchases: List<Purchase>, today: LocalDate): CardSummary {
         val mine = purchases.filter { it.cardId == card.id }
 
-        val remaining = mine.sumOf {
-            val m = it.months.coerceAtLeast(1)
-            it.amount / m * (m - it.paidInstallments).coerceAtLeast(0)
-        }
-
-        // every unpaid installment with its pay date
+        // every unpaid installment (that is still above zero after refunds) with its pay date
         val unpaid = mine.flatMap { p ->
-            val m = p.months.coerceAtLeast(1)
-            (p.paidInstallments until m).map { k -> p to installmentPayDate(card, p, k) }
+            unpaidAmounts(p).mapIndexedNotNull { j, amt ->
+                if (amt > 0.000001) Due(p, installmentPayDate(card, p, p.paidInstallments + j), amt) else null
+            }
         }
 
-        val dueDate = unpaid.minOfOrNull { it.second }
-        val dueNow = unpaid.filter { it.second == dueDate }
+        val remaining = unpaid.sumOf { it.amount }
+
+        val dueDate = unpaid.minOfOrNull { it.date }
+        val dueNow = unpaid.filter { it.date == dueDate }
+        val manual = card.dueOverride?.let { runCatching { LocalDate.parse(it.trim()) }.getOrNull() }
+        val shownDue = if (dueDate != null && manual != null) manual else dueDate
 
         return CardSummary(
             card = card,
             remaining = remaining,
             available = card.creditLimit - remaining,
-            dueDate = dueDate,
-            dueAmount = dueNow.sumOf { it.first.amount / it.first.months.coerceAtLeast(1) },
-            dueItems = dueNow.map { it.first },
-            overdue = dueDate != null && dueDate.isBefore(today)
+            dueDate = shownDue,
+            dueAmount = dueNow.sumOf { it.amount },
+            dueItems = dueNow.map { it.purchase }.distinct(),
+            overdue = shownDue != null && shownDue.isBefore(today),
+            overridden = shownDue != dueDate
         )
     }
 }

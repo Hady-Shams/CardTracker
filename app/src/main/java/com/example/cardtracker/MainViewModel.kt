@@ -21,14 +21,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val purchases: StateFlow<List<Purchase>> = db.purchaseDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val smsLog: StateFlow<List<SmsLog>> = db.smsLogDao().observeRecent()
+    val trash: StateFlow<List<Purchase>> = db.purchaseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** One-shot message shown as a snackbar. */
     val message = MutableStateFlow<String?>(null)
 
     fun saveCard(card: Card) = viewModelScope.launch {
-        if (card.id == 0) db.cardDao().insert(card) else db.cardDao().update(card)
+        if (card.id == 0) {
+            val next = (db.cardDao().all().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            db.cardDao().insert(card.copy(sortOrder = next))
+        } else db.cardDao().update(card)
+    }
+
+    fun saveOrder(ids: List<Int>) = viewModelScope.launch {
+        val dao = db.cardDao()
+        dao.all().forEach { c ->
+            val pos = ids.indexOf(c.id)
+            if (pos >= 0 && pos != c.sortOrder) dao.update(c.copy(sortOrder = pos))
+        }
     }
 
     fun deleteCard(card: Card) = viewModelScope.launch {
@@ -39,17 +50,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (p.id == 0) db.purchaseDao().insert(p) else db.purchaseDao().update(p)
     }
 
-    fun deletePurchase(p: Purchase) = viewModelScope.launch {
-        db.purchaseDao().delete(p)
+    /** Moves a purchase to the Trash (it can be restored). */
+    fun trashPurchase(p: Purchase) = viewModelScope.launch {
+        db.purchaseDao().update(p.copy(deletedAt = System.currentTimeMillis()))
     }
+
+    fun restorePurchase(p: Purchase) = viewModelScope.launch {
+        db.purchaseDao().update(p.copy(deletedAt = null))
+    }
+
+    fun deleteForever(p: Purchase) = viewModelScope.launch { db.purchaseDao().delete(p) }
+
+    fun emptyTrash() = viewModelScope.launch { db.purchaseDao().emptyTrash() }
 
     /** Marks one installment as paid for every purchase in [items]. */
-    fun payStatement(items: List<Purchase>) = viewModelScope.launch {
+    fun payStatement(card: Card, items: List<Purchase>) = viewModelScope.launch {
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })
+        if (card.dueOverride != null) db.cardDao().update(card.copy(dueOverride = null))
     }
 
-    /** Non-null while the "pick senders" dialog is open. */
+    // ----- SMS import -----
+
+    /** Non-null while the "pick senders" screen is open. */
     val senders = MutableStateFlow<List<SenderInfo>?>(null)
+
+    /** Non-null while the "pick messages" screen is open (sender address, its messages). */
+    val pickMessages = MutableStateFlow<Pair<String, List<SmsMsg>>?>(null)
 
     fun openImport() = viewModelScope.launch {
         try {
@@ -59,14 +85,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeImport() { senders.value = null }
+    fun closeImport() { senders.value = null; pickMessages.value = null }
+
+    fun openPick(address: String) = viewModelScope.launch {
+        try {
+            val msgs = withContext(Dispatchers.IO) { SmsImporter.messagesOf(getApplication(), address, 90) }
+            pickMessages.value = address to msgs
+        } catch (e: SecurityException) {
+            message.value = "SMS permission is missing"
+        }
+    }
+
+    fun closePick() { pickMessages.value = null }
+
+    /** Imports only the messages the user ticked, onto the chosen card. */
+    fun importSelected(card: Card, msgs: List<SmsMsg>) = viewModelScope.launch {
+        closeImport()
+        val st = withContext(Dispatchers.IO) { SmsImporter.importMessages(getApplication(), card, msgs) }
+        message.value = st.summary()
+    }
 
     /**
-     * [mapping] maps a sender address to a card id (null = not a card sender).
+     * [mapping] maps a sender address to a card id (null = ignore this sender).
      * Saves the senders on the cards, then imports the last [days] days.
      */
     fun applyMappingAndImport(mapping: Map<String, Int?>, days: Int) = viewModelScope.launch {
-        senders.value = null
+        closeImport()
         try {
             withContext(Dispatchers.IO) {
                 val dao = db.cardDao()
@@ -84,16 +128,4 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message.value = "SMS permission is missing"
         }
     }
-
-    /** Re-run the import for already mapped senders. */
-    fun importInbox(days: Int = 30) = viewModelScope.launch {
-        try {
-            val stats = withContext(Dispatchers.IO) { SmsImporter.importInbox(getApplication(), days) }
-            message.value = stats.describe(days)
-        } catch (e: SecurityException) {
-            message.value = "SMS permission is missing"
-        }
-    }
-
-    fun clearSmsLog() = viewModelScope.launch { db.smsLogDao().clear() }
 }

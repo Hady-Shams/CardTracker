@@ -86,6 +86,8 @@ object SmsParser {
 
 data class SenderInfo(val address: String, val count: Int, val lastBody: String, val lastDate: Long)
 
+data class SmsMsg(val id: Long, val address: String, val body: String, val date: Long)
+
 data class ImportStats(
     val scanned: Int = 0,
     val added: Int = 0,
@@ -98,12 +100,12 @@ data class ImportStats(
         if (scanned == 0) {
             "No messages from the selected senders in the last $days days" +
                 (if (otherSenders > 0) " ($otherSenders messages from other senders were skipped)" else "") +
-                ". Check the sender-to-card mapping."
-        } else {
-            "Scanned $scanned messages: $added added, $duplicate already imported, " +
-                "$unparsed not recognized, $ignored ignored (OTP, refund...)." +
-                (if (unparsed > 0) " Open SMS log to see the unrecognized ones." else "")
-        }
+                ". Check the sender-to-card choices."
+        } else summary()
+
+    fun summary(): String =
+        "Scanned $scanned messages: $added added, $duplicate already imported, " +
+            "$unparsed could not be read, $ignored ignored (OTP, refund...)."
 }
 
 object SmsImporter {
@@ -127,28 +129,13 @@ object SmsImporter {
         }
     }
 
-    suspend fun handle(ctx: Context, sender: String, body: String, millis: Long): Result {
-        val db = AppDatabase.get(ctx)
-        val matches = matchCards(db.cardDao().all(), sender)
-        if (matches.isEmpty()) return Result.NO_CARD
+    private fun skipResult(body: String): Result {
+        val lower = body.lowercase()
+        return if (SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
+    }
 
+    private suspend fun insert(db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        val log = db.smsLogDao()
-
-        val parsed = SmsParser.parse(body)
-        if (parsed == null) {
-            val lower = body.lowercase()
-            val status = if (SmsParser.ignoreWords.any { lower.contains(it) }) "IGNORED" else "UNPARSED"
-            log.insert(SmsLog(sender = sender, body = body, receivedAt = millis, status = status))
-            log.trim()
-            return if (status == "IGNORED") Result.IGNORED else Result.UNPARSED
-        }
-
-        // Several cards from the same sender: pick by last 4 digits when the message has them.
-        val card = matches.firstOrNull { parsed.last4 != null && it.last4 == parsed.last4 }
-            ?: matches.firstOrNull { it.last4 == null }
-            ?: matches.first()
-
         val key = (sender + "|" + body.trim() + "|" + date).hashCode().toString() + "-" + body.trim().length
         val id = db.purchaseDao().insertIgnore(
             Purchase(
@@ -159,48 +146,83 @@ object SmsImporter {
                 smsKey = key
             )
         )
-        val dup = id == -1L
-        log.insert(SmsLog(sender = sender, body = body, receivedAt = millis, status = if (dup) "DUPLICATE" else "ADDED"))
-        log.trim()
-        return if (dup) Result.DUPLICATE else Result.ADDED
+        return if (id == -1L) Result.DUPLICATE else Result.ADDED
     }
 
-    private fun readInbox(ctx: Context, days: Int): List<Triple<String, String, Long>> {
+    /** Live/bulk path: the card is found from the sender mapping. */
+    suspend fun handle(ctx: Context, sender: String, body: String, millis: Long): Result {
+        val db = AppDatabase.get(ctx)
+        val matches = matchCards(db.cardDao().all(), sender)
+        if (matches.isEmpty()) return Result.NO_CARD
+        val parsed = SmsParser.parse(body) ?: return skipResult(body)
+        // Several cards from the same sender: pick by last 4 digits when the message has them.
+        val card = matches.firstOrNull { parsed.last4 != null && it.last4 == parsed.last4 }
+            ?: matches.firstOrNull { it.last4 == null }
+            ?: matches.first()
+        return insert(db, card, parsed, sender, body, millis)
+    }
+
+    /** Manual path: the user picked the messages and the card. */
+    suspend fun importMessages(ctx: Context, card: Card, msgs: List<SmsMsg>): ImportStats {
+        val db = AppDatabase.get(ctx)
+        var st = ImportStats()
+        for (m in msgs) {
+            val parsed = SmsParser.parse(m.body)
+            val r = if (parsed == null) skipResult(m.body) else insert(db, card, parsed, m.address, m.body, m.date)
+            st = st.copy(scanned = st.scanned + 1)
+            st = when (r) {
+                Result.ADDED -> st.copy(added = st.added + 1)
+                Result.DUPLICATE -> st.copy(duplicate = st.duplicate + 1)
+                Result.UNPARSED -> st.copy(unparsed = st.unparsed + 1)
+                Result.IGNORED -> st.copy(ignored = st.ignored + 1)
+                Result.NO_CARD -> st
+            }
+        }
+        return st
+    }
+
+    private fun readInbox(ctx: Context, days: Int, address: String? = null): List<SmsMsg> {
         val since = System.currentTimeMillis() - days * 24L * 3600 * 1000
-        val rows = mutableListOf<Triple<String, String, Long>>()
+        val rows = mutableListOf<SmsMsg>()
+        val sel = if (address == null) "date > ?" else "date > ? AND address = ?"
+        val args = if (address == null) arrayOf(since.toString()) else arrayOf(since.toString(), address)
         ctx.contentResolver.query(
             Uri.parse("content://sms/inbox"),
-            arrayOf("address", "body", "date"),
-            "date > ?", arrayOf(since.toString()), "date ASC"
+            arrayOf("_id", "address", "body", "date"),
+            sel, args, "date ASC"
         )?.use { c ->
             while (c.moveToNext()) {
-                rows += Triple(c.getString(0) ?: "", c.getString(1) ?: "", c.getLong(2))
+                rows += SmsMsg(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "", c.getLong(3))
             }
         }
         return rows
     }
 
+    /** Every message of one sender, newest first. */
+    fun messagesOf(ctx: Context, address: String, days: Int): List<SmsMsg> =
+        readInbox(ctx, days, address).sortedByDescending { it.date }
+
     /** Every sender found in the inbox over the last [days] days, newest first. */
     fun listSenders(ctx: Context, days: Int): List<SenderInfo> =
         readInbox(ctx, days)
-            .filter { it.first.isNotBlank() }
-            .groupBy { it.first }
+            .filter { it.address.isNotBlank() }
+            .groupBy { it.address }
             .map { (addr, msgs) ->
-                val last = msgs.maxByOrNull { it.third }!!
-                SenderInfo(addr, msgs.size, last.second, last.third)
+                val last = msgs.maxByOrNull { it.date }!!
+                SenderInfo(addr, msgs.size, last.body, last.date)
             }
             .sortedByDescending { it.lastDate }
 
     /** Imports inbox messages of the last [days] days from senders that are mapped to a card. */
     suspend fun importInbox(ctx: Context, days: Int = 30): ImportStats {
         var st = ImportStats()
-        for ((a, b, d) in readInbox(ctx, days)) {
-            when (handle(ctx, a, b, d)) {
-                Result.ADDED -> st = st.copy(scanned = st.scanned + 1, added = st.added + 1)
-                Result.DUPLICATE -> st = st.copy(scanned = st.scanned + 1, duplicate = st.duplicate + 1)
-                Result.UNPARSED -> st = st.copy(scanned = st.scanned + 1, unparsed = st.unparsed + 1)
-                Result.IGNORED -> st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1)
-                Result.NO_CARD -> st = st.copy(otherSenders = st.otherSenders + 1)
+        for (m in readInbox(ctx, days)) {
+            st = when (handle(ctx, m.address, m.body, m.date)) {
+                Result.ADDED -> st.copy(scanned = st.scanned + 1, added = st.added + 1)
+                Result.DUPLICATE -> st.copy(scanned = st.scanned + 1, duplicate = st.duplicate + 1)
+                Result.UNPARSED -> st.copy(scanned = st.scanned + 1, unparsed = st.unparsed + 1)
+                Result.IGNORED -> st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1)
+                Result.NO_CARD -> st.copy(otherSenders = st.otherSenders + 1)
             }
         }
         return st

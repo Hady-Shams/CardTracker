@@ -22,14 +22,32 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.foundation.layout.Box
+import java.time.Instant
+import java.time.ZoneOffset
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.foundation.background
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
 import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,9 +71,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,9 +87,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -109,17 +125,37 @@ fun App(vm: MainViewModel = viewModel()) {
     val ctx = LocalContext.current
     val cards by vm.cards.collectAsState()
     val purchases by vm.purchases.collectAsState()
-    val smsLog by vm.smsLog.collectAsState()
+    val trash by vm.trash.collectAsState()
+    val pickData by vm.pickMessages.collectAsState()
+    val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
     val senderList by vm.senders.collectAsState()
     val today = LocalDate.now()
     val summaries = cards.map { Calculator.summarize(it, purchases, today) }
 
+    // ----- long-press drag to reorder cards -----
+    val listState = rememberLazyListState()
+    val localOrder = remember { mutableStateListOf<Int>() }
+    var draggingId by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableStateOf(0f) }
+    var swapPending by remember { mutableStateOf(false) }
+    LaunchedEffect(cards) {
+        if (draggingId == null) { localOrder.clear(); localOrder.addAll(cards.map { it.id }) }
+    }
+    LaunchedEffect(localOrder.joinToString()) {
+        withFrameNanos { }
+        withFrameNanos { }
+        swapPending = false
+    }
+    val ordered = localOrder.mapNotNull { id -> summaries.firstOrNull { it.card.id == id } } +
+        summaries.filter { it.card.id !in localOrder }
+
     var showCardDialog by remember { mutableStateOf(false) }
     var editingCard by remember { mutableStateOf<Card?>(null) }
     var purchaseTarget by remember { mutableStateOf<Pair<Card, Purchase?>?>(null) }
     var expandedId by remember { mutableStateOf<Int?>(null) }
-    var showLog by remember { mutableStateOf(false) }
+    var dueTarget by remember { mutableStateOf<Card?>(null) }
+    var showTrash by remember { mutableStateOf(false) }
     var hasSms by remember { mutableStateOf(smsGranted(ctx)) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasSms = smsGranted(ctx) }
@@ -142,7 +178,7 @@ fun App(vm: MainViewModel = viewModel()) {
                     TextButton(onClick = {
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
-                    TextButton(onClick = { showLog = true }) { Text("SMS log") }
+                    TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.isNotEmpty()) " (${trash.size})" else "") }
                 }
             )
         },
@@ -155,12 +191,13 @@ fun App(vm: MainViewModel = viewModel()) {
         }
     ) { pad ->
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize().padding(pad),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!hasSms) {
-                item {
+                item(key = "sms") {
                     SmsBanner(
                         onEnable = { permLauncher.launch(SMS_PERMISSIONS) },
                         onSettings = {
@@ -171,9 +208,9 @@ fun App(vm: MainViewModel = viewModel()) {
                     )
                 }
             }
-            item { Totals(summaries) }
+            item(key = "totals") { Totals(summaries) }
             if (cards.isEmpty()) {
-                item {
+                item(key = "empty") {
                     Text(
                         "No cards yet. Tap \"+ Add card\" to start. Set the \"SMS sender name\" (for example QNB) so bank messages are matched to the card.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -181,8 +218,47 @@ fun App(vm: MainViewModel = viewModel()) {
                     )
                 }
             }
-            items(summaries, key = { it.card.id }) { s ->
+            items(ordered, key = { it.card.id }) { s ->
+                val id = s.card.id
+                val dragMod = Modifier
+                    .pointerInput(id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { draggingId = id; dragOffset = 0f },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                dragOffset += amount.y
+                                if (!swapPending) {
+                                    val info = listState.layoutInfo.visibleItemsInfo
+                                    val cur = info.firstOrNull { it.key == id }
+                                    if (cur != null) {
+                                        val center = cur.offset + dragOffset + cur.size / 2f
+                                        val target = info.firstOrNull {
+                                            it.key != id && it.key is Int && it.key in localOrder &&
+                                                center >= it.offset && center <= it.offset + it.size
+                                        }
+                                        if (target != null) {
+                                            val from = localOrder.indexOf(id)
+                                            val to = localOrder.indexOf(target.key as Int)
+                                            val shift = if (to > from) (target.offset + target.size - cur.size - cur.offset).toFloat()
+                                            else (target.offset - cur.offset).toFloat()
+                                            localOrder.removeAt(from)
+                                            localOrder.add(to, id)
+                                            dragOffset -= shift
+                                            swapPending = true
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = { vm.saveOrder(localOrder.toList()); draggingId = null; dragOffset = 0f },
+                            onDragCancel = { vm.saveOrder(localOrder.toList()); draggingId = null; dragOffset = 0f }
+                        )
+                    }
+                    .then(
+                        if (draggingId == id) Modifier.zIndex(1f).graphicsLayer { translationY = dragOffset; scaleX = 1.02f; scaleY = 1.02f }
+                        else Modifier
+                    )
                 CardItem(
+                    modifier = dragMod,
                     s = s,
                     today = today,
                     purchases = purchases.filter { it.cardId == s.card.id },
@@ -190,8 +266,16 @@ fun App(vm: MainViewModel = viewModel()) {
                     onToggle = { expandedId = if (expandedId == s.card.id) null else s.card.id },
                     onAddPurchase = { purchaseTarget = s.card to null },
                     onEditPurchase = { purchaseTarget = s.card to it },
+                    onTrashPurchase = { p ->
+                        vm.trashPurchase(p)
+                        scope.launch {
+                            val r = snackbar.showSnackbar("Moved to Trash", actionLabel = "Undo")
+                            if (r == SnackbarResult.ActionPerformed) vm.restorePurchase(p)
+                        }
+                    },
                     onEditCard = { editingCard = s.card; showCardDialog = true },
-                    onPay = { vm.payStatement(s.dueItems) }
+                    onPay = { vm.payStatement(s.card, s.dueItems) },
+                    onEditDue = { dueTarget = s.card }
                 )
             }
         }
@@ -216,20 +300,45 @@ fun App(vm: MainViewModel = viewModel()) {
             onDismiss = { purchaseTarget = null },
             onSave = { vm.savePurchase(it); purchaseTarget = null },
             onDelete = if (p != null) {
-                { vm.deletePurchase(p); purchaseTarget = null }
+                { vm.trashPurchase(p); purchaseTarget = null }
             } else null
         )
     }
     senderList?.let { list ->
-        SenderPickerDialog(
+        ImportDialog(
             senders = list,
             cards = cards,
             onCancel = { vm.closeImport() },
+            onAddCard = { vm.closeImport(); editingCard = null; showCardDialog = true },
+            onPickMessages = { vm.openPick(it) },
             onConfirm = { mapping, days -> vm.applyMappingAndImport(mapping, days) }
         )
     }
-    if (showLog) {
-        SmsLogDialog(smsLog, onClear = { vm.clearSmsLog() }, onDismiss = { showLog = false })
+    pickData?.let { (sender, msgs) ->
+        PickMessagesDialog(
+            sender = sender,
+            messages = msgs,
+            cards = cards,
+            onBack = { vm.closePick() },
+            onImport = { card, picked -> vm.importSelected(card, picked) }
+        )
+    }
+    dueTarget?.let { c ->
+        DueDialog(
+            card = c,
+            onDismiss = { dueTarget = null },
+            onSave = { vm.saveCard(it); dueTarget = null }
+        )
+    }
+    if (showTrash) {
+        TrashDialog(
+            trash = trash,
+            cards = cards,
+            onRestore = { vm.restorePurchase(it) },
+            onDeleteForever = { vm.deleteForever(it) },
+            onEmpty = { vm.emptyTrash() },
+            onDismiss = { showTrash = false }
+        )
     }
 }
 
@@ -284,6 +393,7 @@ fun Totals(list: List<CardSummary>) {
 
 @Composable
 fun CardItem(
+    modifier: Modifier = Modifier,
     s: CardSummary,
     today: LocalDate,
     purchases: List<Purchase>,
@@ -291,10 +401,12 @@ fun CardItem(
     onToggle: () -> Unit,
     onAddPurchase: () -> Unit,
     onEditPurchase: (Purchase) -> Unit,
+    onTrashPurchase: (Purchase) -> Unit,
     onEditCard: () -> Unit,
-    onPay: () -> Unit
+    onPay: () -> Unit,
+    onEditDue: () -> Unit
 ) {
-    M3Card(Modifier.fillMaxWidth()) {
+    M3Card(Modifier.fillMaxWidth().then(modifier)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(s.card.label, style = MaterialTheme.typography.titleLarge)
@@ -310,11 +422,21 @@ fun CardItem(
                 Stat("Available", money(s.available), Modifier.weight(1f))
             }
 
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Last payment day: ${s.card.lastPayDay} of each month",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                TextButton(onClick = onEditDue) { Text("Change") }
+            }
             if (s.dueDate != null) {
                 val days = ChronoUnit.DAYS.between(today, s.dueDate)
                 val color = if (s.overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
                 Column {
-                    Text("Due ${money(s.dueAmount)} by ${s.dueDate}", color = color, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Next due: ${money(s.dueAmount)} by ${s.dueDate}" + if (s.overridden) " (changed by you)" else "",
+                        color = color, style = MaterialTheme.typography.bodyLarge
+                    )
                     Text(
                         if (s.overdue) "Overdue by ${-days} days" else if (days == 0L) "Due today" else "$days days left",
                         color = color, style = MaterialTheme.typography.bodyMedium
@@ -335,36 +457,148 @@ fun CardItem(
             if (expanded) {
                 if (purchases.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 purchases.forEach { p ->
-                    HorizontalDivider()
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onEditPurchase(p) }.padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.description.ifBlank { "No description" })
-                            Text(
-                                buildString {
-                                    append(p.purchaseDate)
-                                    if (p.settlementDate != null) append(" • settles ${p.settlementDate}")
-                                    if (p.months > 1) append(" • ${p.paidInstallments}/${p.months} paid")
-                                    if (p.smsKey != null) append(" • SMS")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (p.delayReason != null) {
-                                Text("Delay: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        Text(money(p.amount), fontWeight = FontWeight.SemiBold)
-                    }
+                    key(p.id) { PurchaseRow(p, onEditPurchase, onTrashPurchase) }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PurchaseRow(p: Purchase, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { v ->
+            if (v != SwipeToDismissBoxValue.Settled) { onTrash(p); true } else false
+        }
+    )
+    HorizontalDivider()
+    SwipeToDismissBox(
+        state = state,
+        backgroundContent = {
+            Row(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Move to Trash", color = MaterialTheme.colorScheme.onErrorContainer)
+                Text("Move to Trash", color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                .clickable { onEdit(p) }.padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(p.description.ifBlank { "No description" })
+                Text(
+                    buildString {
+                        append(p.purchaseDate)
+                        if (p.settlementDate != null) append(" • settles ${p.settlementDate}")
+                        if (p.months > 1) {
+                            append(" • ${p.paidInstallments}/${p.months} paid")
+                            append(" • ${money(Calculator.installmentOf(p))}/month")
+                        }
+                        if (p.refunded > 0) append(" • refunded ${money(p.refunded)}")
+                        if (p.smsKey != null) append(" • SMS")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (p.delayReason != null) {
+                    Text("Delay: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Text(money(p.amount), fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
 // ---------- Dialogs ----------
+
+/** A read-only field that opens a calendar when tapped. Value format: yyyy-MM-dd (empty = not set). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DateField(label: String, value: String, allowClear: Boolean, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            placeholder = { Text("Tap to pick a date") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(Modifier.matchParentSize().clickable { open = true })
+    }
+    if (open) {
+        val initial = runCatching { LocalDate.parse(value.trim()) }.getOrNull() ?: LocalDate.now()
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let {
+                        onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                    }
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = {
+                Row {
+                    if (allowClear) TextButton(onClick = { onChange(""); open = false }) { Text("Clear") }
+                    TextButton(onClick = { open = false }) { Text("Cancel") }
+                }
+            }
+        ) { DatePicker(state = state) }
+    }
+}
+
+
+@Composable
+fun DueDialog(card: Card, onDismiss: () -> Unit, onSave: (Card) -> Unit) {
+    var payDay by remember { mutableStateOf(card.lastPayDay.toString()) }
+    var override by remember { mutableStateOf(card.dueOverride ?: "") }
+    var error by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("${card.label} - payment deadline") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("Last payment day of the month (1-31)", payDay, KeyboardType.Number) { payDay = it }
+                Text(
+                    "This changes every month from now on.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DateField("Change only the next due date", override, true) { override = it }
+                Text(
+                    "Leave empty to keep the automatic date. It clears itself when you tap Mark paid.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (error) Text("Please check the values", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val p = payDay.toIntOrNull()
+                val ov = override.trim()
+                val ovOk = ov.isEmpty() || parseDate(ov) != null
+                if (p == null || p !in 1..31 || !ovOk) error = true
+                else onSave(card.copy(lastPayDay = p, dueOverride = ov.ifEmpty { null }))
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 
 @Composable
 fun Field(
@@ -436,7 +670,9 @@ fun CardDialog(
                             smsSender = sender.trim().ifBlank { null },
                             cycleStartDay = s,
                             lastPayDay = p,
-                            creditLimit = l
+                            creditLimit = l,
+                            dueOverride = initial?.dueOverride,
+                            sortOrder = initial?.sortOrder ?: 0
                         )
                     )
                 }
@@ -468,6 +704,11 @@ fun PurchaseDialog(
 
     val amountV = amount.toDoubleOrNull()
     val monthsV = months.toIntOrNull()
+    val autoInst: Double? = if (amountV != null && monthsV != null && monthsV > 1) ceil(amountV / monthsV) else null
+    var instText by remember { mutableStateOf(initial?.installmentAmount?.let { numText(it) } ?: "") }
+    var refundText by remember { mutableStateOf(if ((initial?.refunded ?: 0.0) > 0) numText(initial!!.refunded) else "") }
+    var instEdited by remember { mutableStateOf(initial?.installmentAmount != null) }
+    val instShown = if (instEdited) instText else (autoInst?.let { numText(it) } ?: "")
     val effective = parseDate(settlement.ifBlank { purchaseDate })
 
     AlertDialog(
@@ -479,21 +720,28 @@ fun PurchaseDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
-                Field("Purchase date (yyyy-MM-dd)", purchaseDate) { purchaseDate = it }
-                Field("Settlement date (empty = same as purchase)", settlement) { settlement = it }
+                DateField("Purchase date", purchaseDate, false) { purchaseDate = it }
+                DateField("Settlement date (empty = same as purchase)", settlement, true) { settlement = it }
                 Field("Delay reason (optional)", reason) { reason = it }
                 Field("Description", description) { description = it }
                 Field("Installment months (1 = normal)", months, KeyboardType.Number) { months = it }
                 Field("Installments paid", paid, KeyboardType.Number) { paid = it }
 
                 if (effective != null) Text("First payment: ${Calculator.firstPayDate(card, effective)}")
-                if (amountV != null && monthsV != null && monthsV > 1) {
-                    Text("Monthly installment: ${money(amountV / monthsV)}")
+                if (monthsV != null && monthsV > 1) {
+                    Field("Monthly installment (auto, rounded up)", instShown, KeyboardType.Decimal) {
+                        instText = it; instEdited = true
+                    }
+                    if (instEdited) TextButton(onClick = { instEdited = false }) { Text("Reset to automatic") }
+                }
+                if (initial != null) {
+                    Field("Refunded amount (0 = none, up to the purchase amount)", refundText, KeyboardType.Decimal) { refundText = it }
+                    TextButton(onClick = { amountV?.let { refundText = numText(it) } }) { Text("Full refund") }
                 }
                 if (error) Text("Please check the values", color = MaterialTheme.colorScheme.error)
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
-                        Text("Delete purchase", color = MaterialTheme.colorScheme.error)
+                        Text("Move to Trash", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -502,7 +750,9 @@ fun PurchaseDialog(
             TextButton(onClick = {
                 val m = months.toIntOrNull()
                 val pd = paid.toIntOrNull()
+                val refundV = if (refundText.isBlank()) 0.0 else refundText.toDoubleOrNull()
                 val ok = amountV != null && amountV > 0 &&
+                    refundV != null && refundV >= 0 && refundV <= amountV &&
                     m != null && m >= 1 &&
                     pd != null && pd in 0..m &&
                     parseDate(purchaseDate) != null &&
@@ -521,7 +771,9 @@ fun PurchaseDialog(
                             months = m!!,
                             paidInstallments = pd!!,
                             delayReason = reason.trim().ifBlank { null },
-                            smsKey = initial?.smsKey
+                            smsKey = initial?.smsKey,
+                            refunded = refundV!!,
+                            installmentAmount = if (m > 1) (if (instEdited) instText.toDoubleOrNull() else autoInst) else null
                         )
                     )
                 }
@@ -531,108 +783,4 @@ fun PurchaseDialog(
     )
 }
 
-@Composable
-fun SmsLogDialog(log: List<SmsLog>, onClear: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("SMS log") },
-        text = {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (log.isEmpty()) {
-                    item {
-                        Text("Nothing yet. Only messages from a card's SMS sender name appear here.")
-                    }
-                }
-                items(log) { l ->
-                    Column {
-                        val d = Instant.ofEpochMilli(l.receivedAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
-                        Text(
-                            "${l.status} • ${l.sender} • ${d.toLocalDate()} ${d.toLocalTime().withNano(0)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(l.body, style = MaterialTheme.typography.bodySmall)
-                        HorizontalDivider(Modifier.padding(top = 6.dp))
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { TextButton(onClick = onClear) { Text("Clear log") } }
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun SenderPickerDialog(
-    senders: List<SenderInfo>,
-    cards: List<Card>,
-    onCancel: () -> Unit,
-    onConfirm: (Map<String, Int?>, Int) -> Unit
-) {
-    // sender -> chosen card id (prefilled from what the cards already have)
-    val mapping = remember {
-        mutableStateMapOf<String, Int?>().apply {
-            senders.forEach { s -> put(s.address, SmsImporter.matchCards(cards, s.address).firstOrNull()?.id) }
-        }
-    }
-    var filter by remember { mutableStateOf("") }
-    var days by remember { mutableStateOf(30) }
-    val shown = senders.filter {
-        filter.isBlank() || it.address.contains(filter, true) || it.lastBody.contains(filter, true)
-    }
-
-    AlertDialog(
-        onDismissRequest = onCancel,
-        title = { Text("Pick bank senders") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Choose which card each sender belongs to. Senders you leave on \"Not a card\" are ignored.",
-                    style = MaterialTheme.typography.bodySmall
-                )
-                if (cards.isEmpty()) {
-                    Text("Add a card first, then come back here.", color = MaterialTheme.colorScheme.error)
-                }
-                OutlinedTextField(
-                    value = filter, onValueChange = { filter = it },
-                    label = { Text("Search sender or text") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Import last", style = MaterialTheme.typography.labelMedium)
-                    listOf(30, 60, 90).forEach { d ->
-                        FilterChip(selected = days == d, onClick = { days = d }, label = { Text("$d days") })
-                    }
-                }
-                LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (shown.isEmpty()) item { Text("No messages found in the last 90 days.") }
-                    items(shown, key = { it.address }) { s ->
-                        var open by remember { mutableStateOf(false) }
-                        val chosen = cards.firstOrNull { it.id == mapping[s.address] }
-                        Column {
-                            Text("${s.address}  (${s.count})", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                s.lastBody.replace("\n", " ").take(110),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            androidx.compose.foundation.layout.Box {
-                                OutlinedButton(onClick = { open = true }) { Text(chosen?.label ?: "Not a card") }
-                                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                                    DropdownMenuItem(text = { Text("Not a card") }, onClick = { mapping[s.address] = null; open = false })
-                                    cards.forEach { c ->
-                                        DropdownMenuItem(text = { Text(c.label) }, onClick = { mapping[s.address] = c.id; open = false })
-                                    }
-                                }
-                            }
-                            HorizontalDivider(Modifier.padding(top = 6.dp))
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onConfirm(mapping.toMap(), days) }) { Text("Save & import") } },
-        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
-    )
-}
+private fun numText(d: Double): String = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()

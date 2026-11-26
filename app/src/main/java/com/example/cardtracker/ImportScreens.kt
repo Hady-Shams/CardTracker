@@ -1,0 +1,254 @@
+package com.example.cardtracker
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card as M3Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val dateFmt = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
+private fun fmtDate(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(dateFmt)
+
+@Composable
+fun CardPicker(cards: List<Card>, selectedId: Int?, noneLabel: String, onSelect: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val chosen = cards.firstOrNull { it.id == selectedId }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text(chosen?.label ?: noneLabel) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(noneLabel) }, onClick = { onSelect(null); open = false })
+            cards.forEach { c ->
+                DropdownMenuItem(text = { Text(c.label) }, onClick = { onSelect(c.id); open = false })
+            }
+        }
+    }
+}
+
+/** Full-screen screen: choose which card each sender belongs to, or open a sender to pick single messages. */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+fun ImportDialog(
+    senders: List<SenderInfo>,
+    cards: List<Card>,
+    onCancel: () -> Unit,
+    onAddCard: () -> Unit,
+    onPickMessages: (String) -> Unit,
+    onConfirm: (Map<String, Int?>, Int) -> Unit
+) {
+    val mapping = remember {
+        mutableStateMapOf<String, Int?>().apply {
+            senders.forEach { s -> put(s.address, SmsImporter.matchCards(cards, s.address).firstOrNull()?.id) }
+        }
+    }
+    var filter by remember { mutableStateOf("") }
+    var days by remember { mutableStateOf(30) }
+    val shown = senders.filter {
+        filter.isBlank() || it.address.contains(filter, true) || it.lastBody.contains(filter, true)
+    }
+
+    Dialog(onDismissRequest = onCancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Import SMS", style = MaterialTheme.typography.headlineSmall)
+
+                if (cards.isEmpty()) {
+                    M3Card(
+                        Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
+                    ) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("You have no cards yet", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Purchases are saved on a card, so add your cards first (for example QNB and valU). " +
+                                    "Then come back here and choose which sender, like QNB or valU, belongs to which card.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Button(onClick = onAddCard) { Text("Add card") }
+                        }
+                    }
+                } else {
+                    Text(
+                        "1. For each bank sender, choose the card its messages belong to.\n" +
+                            "2. Leave every other sender on \"Ignore this sender\" and the app will not read it.\n" +
+                            "3. Tap \"Pick messages\" if you only want some of a sender's messages.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                OutlinedTextField(
+                    value = filter, onValueChange = { filter = it },
+                    label = { Text("Search sender or text") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (shown.isEmpty()) item { Text("No messages found in the last 90 days.") }
+                    items(shown, key = { it.address }) { s ->
+                        Column {
+                            Text("${s.address}  (${s.count})", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                s.lastBody.replace("\n", " ").take(110),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CardPicker(cards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }
+                                TextButton(onClick = { onPickMessages(s.address) }) { Text("Pick messages") }
+                            }
+                            HorizontalDivider(Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+
+                Text("Import messages from the last", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(30, 60, 90).forEach { d ->
+                        FilterChip(selected = days == d, onClick = { days = d }, label = { Text("$d days") })
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onCancel) { Text("Cancel") }
+                    Button(onClick = { onConfirm(mapping.toMap(), days) }, enabled = cards.isNotEmpty()) {
+                        Text("Save & import")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Full-screen screen: tick individual messages of one sender and import them onto a card. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun PickMessagesDialog(
+    sender: String,
+    messages: List<SmsMsg>,
+    cards: List<Card>,
+    onBack: () -> Unit,
+    onImport: (Card, List<SmsMsg>) -> Unit
+) {
+    val selected = remember { mutableStateMapOf<Long, Boolean>() }
+    var cardId by remember { mutableStateOf(SmsImporter.matchCards(cards, sender).firstOrNull()?.id) }
+    val picked = messages.filter { selected[it.id] == true }
+    val card = cards.firstOrNull { it.id == cardId }
+
+    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Messages from $sender", style = MaterialTheme.typography.titleLarge)
+                Text("Tick the messages to import (last 90 days).", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
+                    Text("Add to card:", Modifier.padding(top = 12.dp, end = 4.dp))
+                    CardPicker(cards, cardId, "Choose a card") { cardId = it }
+                    TextButton(onClick = { messages.forEach { selected[it.id] = true } }) { Text("Select all") }
+                    TextButton(onClick = { selected.clear() }) { Text("Clear") }
+                }
+                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (messages.isEmpty()) item { Text("No messages from this sender in the last 90 days.") }
+                    items(messages, key = { it.id }) { m ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { selected[m.id] = selected[m.id] != true },
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Checkbox(checked = selected[m.id] == true, onCheckedChange = { selected[m.id] = it })
+                            Column(Modifier.padding(top = 12.dp)) {
+                                Text(
+                                    fmtDate(m.date),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(m.body, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onBack) { Text("Back") }
+                    Button(
+                        onClick = { card?.let { onImport(it, picked) } },
+                        enabled = card != null && picked.isNotEmpty()
+                    ) { Text("Import ${picked.size} selected") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun TrashDialog(
+    trash: List<Purchase>,
+    cards: List<Card>,
+    onRestore: (Purchase) -> Unit,
+    onDeleteForever: (Purchase) -> Unit,
+    onEmpty: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Trash") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (trash.isEmpty()) item { Text("Trash is empty. Swipe a purchase left or right to move it here.") }
+                items(trash, key = { it.id }) { p ->
+                    Column {
+                        val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
+                        Text(p.description.ifBlank { "No description" }, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${money(p.amount)} • ${p.purchaseDate} • $cardName",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row {
+                            TextButton(onClick = { onRestore(p) }) { Text("Restore") }
+                            TextButton(onClick = { onDeleteForever(p) }) {
+                                Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { if (trash.isNotEmpty()) TextButton(onClick = onEmpty) { Text("Empty trash") } }
+    )
+}
