@@ -1,0 +1,47 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Read version from app/build.gradle.kts
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build debug APK
+        run: bash ./gradlew assembleDebug --no-daemon
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk "CardTracker-v${VERSION}.apk"
+          # remove the old single "latest" release if it exists
+          gh release delete latest --cleanup-tag --yes || true
+          # rebuilding the same version replaces that release, other versions are kept
+          gh release delete "v${VERSION}" --cleanup-tag --yes || true
+          gh release create "v${VERSION}" "CardTracker-v${VERSION}.apk" \
+            --title "CardTracker v${VERSION}" \
+            --notes "Debug APK, version ${VERSION}, commit ${GITHUB_SHA::7}" \
+            --target "$GITHUB_SHA" \
+            --latest
