@@ -155,6 +155,43 @@ data class Expense(
     val deletedAt: Long? = null     // set when moved to Trash
 )
 
+@Entity(tableName = "recurring")
+data class Recurring(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String,
+    val amount: Double,
+    val yearly: Boolean,
+    val nextDate: String           // first/next due date, yyyy-MM-dd
+)
+
+@Entity(tableName = "income")
+data class Income(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val label: String,
+    val amount: Double,
+    val date: String               // yyyy-MM-dd
+)
+
+@Dao
+interface RecurringDao {
+    @Insert suspend fun insert(r: Recurring)
+    @Update suspend fun update(r: Recurring)
+    @Delete suspend fun delete(r: Recurring)
+    @Query("SELECT * FROM recurring ORDER BY nextDate, id") fun observeAll(): Flow<List<Recurring>>
+    @Query("SELECT * FROM recurring") suspend fun all(): List<Recurring>
+    @Query("DELETE FROM recurring") suspend fun deleteAll()
+}
+
+@Dao
+interface IncomeDao {
+    @Insert suspend fun insert(i: Income)
+    @Update suspend fun update(i: Income)
+    @Delete suspend fun delete(i: Income)
+    @Query("SELECT * FROM income ORDER BY date DESC, id DESC") fun observeAll(): Flow<List<Income>>
+    @Query("SELECT * FROM income") suspend fun all(): List<Income>
+    @Query("DELETE FROM income") suspend fun deleteAll()
+}
+
 @Dao
 interface ExpenseDao {
     @Insert suspend fun insert(e: Expense)
@@ -200,6 +237,13 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS recurring (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, amount REAL NOT NULL, yearly INTEGER NOT NULL, nextDate TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS income (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, label TEXT NOT NULL, amount REAL NOT NULL, date TEXT NOT NULL)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -207,11 +251,13 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class], version = 6, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class], version = 7, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
     abstract fun expenseDao(): ExpenseDao
+    abstract fun recurringDao(): RecurringDao
+    abstract fun incomeDao(): IncomeDao
 
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
@@ -222,7 +268,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { INSTANCE = it }
             }
     }
 }

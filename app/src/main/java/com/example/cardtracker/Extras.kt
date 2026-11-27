@@ -106,11 +106,13 @@ fun BudgetCard(budget: Double, purchases: List<Purchase>) {
 // ---------- Stats ----------
 
 @Composable
-fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, onClose: () -> Unit) {
+fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), onClose: () -> Unit) {
     val ctx = LocalContext.current
     var shopGroups by remember { mutableStateOf(Prefs.shopGroups(ctx)) }
     FullScreen("Stats", onClose) {
         val months = (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }
+        InsightsSection(purchases, expenses)
+        HorizontalDivider()
         Text("Spending per month, by card (last 6 months)", style = MaterialTheme.typography.titleMedium)
         val perMonth = months.map { ym ->
             cards.map { c -> spentIn(purchases.filter { it.cardId == c.id }, ym).coerceAtLeast(0.0) }
@@ -427,4 +429,47 @@ fun SettingsDialog(
         HorizontalDivider()
         Text("Home screen widget: long-press the home screen > Widgets > Card Tracker.", style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable
+fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
+    val today = LocalDate.now()
+    val ym = YearMonth.from(today)
+    val last = ym.minusMonths(1)
+    fun total(m: YearMonth) = purchases.filter { ymOf(it.purchaseDate) == m }.sumOf { it.amount - it.refunded } +
+        expenses.filter { ymOf(it.date) == m }.sumOf { it.amount }
+    val now = total(ym)
+    val before = total(last)
+    val pct = if (before > 0) Math.round((now - before) / before * 100).toInt() else null
+    val byMerchant = (purchases.filter { ymOf(it.purchaseDate) == ym }.map { it.description.ifBlank { "No merchant" } to (it.amount - it.refunded) } +
+        expenses.filter { ymOf(it.date) == ym }.map { it.merchant.ifBlank { "No merchant" } to it.amount })
+        .groupBy { it.first.trim().lowercase() }
+        .map { (_, v) -> v.first().first to v.sumOf { it.second } }.maxByOrNull { it.second }
+    val perDay = HashMap<Int, Double>()
+    purchases.filter { ymOf(it.purchaseDate) == ym }.forEach { p -> runCatching { LocalDate.parse(p.purchaseDate).dayOfMonth }.getOrNull()?.let { perDay[it] = (perDay[it] ?: 0.0) + p.amount - p.refunded } }
+    expenses.filter { ymOf(it.date) == ym }.forEach { e -> runCatching { LocalDate.parse(e.date).dayOfMonth }.getOrNull()?.let { perDay[it] = (perDay[it] ?: 0.0) + e.amount } }
+    val busiest = perDay.maxByOrNull { it.value }
+    val avg = now / today.dayOfMonth.coerceAtLeast(1)
+    val ink = Color(0xFF1B1B1B)
+    Text("Insights", style = MaterialTheme.typography.titleMedium)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).background(Color(0xFFF26B3A), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
+            Text("vs last month", color = Color.White, style = MaterialTheme.typography.labelMedium)
+            Text(if (pct == null) "-" else (if (pct >= 0) "+" else "") + "$pct%", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("${money(now).substringBefore('.')} vs ${money(before).substringBefore('.')}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
+        }
+        Column(Modifier.weight(1f).background(Color(0xFF5B6CFF), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
+            Text("Top merchant", color = Color.White, style = MaterialTheme.typography.labelMedium)
+            Text(byMerchant?.first ?: "-", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(if (byMerchant != null && now > 0) "${money(byMerchant.second).substringBefore('.')} EGP, ${Math.round(byMerchant.second / now * 100)}% of spending" else "", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    Row(Modifier.fillMaxWidth().background(Color(0xFFF7B731), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column {
+            Text("Average per day", color = ink, style = MaterialTheme.typography.labelMedium)
+            Text("EGP ${money(avg).substringBefore('.')}", color = ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        }
+        if (busiest != null) Text("Busiest day: ${busiest.key} ${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} (${money(busiest.value).substringBefore('.')})", color = ink, style = MaterialTheme.typography.labelSmall)
+    }
+    Text("All spending: credit, debit and cash, this month.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

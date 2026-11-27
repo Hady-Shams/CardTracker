@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Backup {
-    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList()): String {
+    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), recurring: List<Recurring> = emptyList(), income: List<Income> = emptyList()): String {
         val root = JSONObject()
         root.put("app", "CardTracker")
         root.put("format", 1)
@@ -38,13 +38,17 @@ object Backup {
                 put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL); put("deletedAt", e.deletedAt ?: JSONObject.NULL)
             })
         }
-        root.put("cards", ca); root.put("purchases", pa); root.put("expenses", ea)
+        val ra = JSONArray()
+        recurring.forEach { r -> ra.put(JSONObject().apply { put("id", r.id); put("name", r.name); put("amount", r.amount); put("yearly", r.yearly); put("nextDate", r.nextDate) }) }
+        val ia = JSONArray()
+        income.forEach { i -> ia.put(JSONObject().apply { put("id", i.id); put("label", i.label); put("amount", i.amount); put("date", i.date) }) }
+        root.put("cards", ca); root.put("purchases", pa); root.put("expenses", ea); root.put("recurring", ra); root.put("income", ia)
         return root.toString(2)
     }
 
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else getString(k)
 
-    data class Data(val cards: List<Card>, val purchases: List<Purchase>, val expenses: List<Expense>)
+    data class Data(val cards: List<Card>, val purchases: List<Purchase>, val expenses: List<Expense>, val recurring: List<Recurring> = emptyList(), val income: List<Income> = emptyList())
 
     fun parse(text: String): Data {
         val root = JSONObject(text)
@@ -83,6 +87,10 @@ object Backup {
                 deletedAt = if (o.isNull("deletedAt") || !o.has("deletedAt")) null else o.getLong("deletedAt")
             )
         }
-        return Data(cards, ps, ex)
+        val rec = if (!root.has("recurring")) emptyList() else root.getJSONArray("recurring").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            Recurring(id = o.getInt("id"), name = o.getString("name"), amount = o.getDouble("amount"), yearly = o.optBoolean("yearly", false), nextDate = o.getString("nextDate")) } } }
+        val inc = if (!root.has("income")) emptyList() else root.getJSONArray("income").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            Income(id = o.getInt("id"), label = o.optString("label", ""), amount = o.getDouble("amount"), date = o.getString("date")) } } }
+        return Data(cards, ps, ex, rec, inc)
     }
 }

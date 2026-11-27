@@ -53,4 +53,19 @@ class SmsParserTest {
         org.junit.Assert.assertTrue(s.owedOverridden)
         org.junit.Assert.assertEquals(300.0, s.owedDefault, 0.01)
     }
+
+    @Test fun recurringNextDate() {
+        val r = Recurring(name = "Netflix", amount = 199.0, yearly = false, nextDate = "2026-10-31")
+        org.junit.Assert.assertEquals(java.time.LocalDate.of(2026, 11, 30), nextOccurrence(r, java.time.LocalDate.of(2026, 11, 27)))
+        org.junit.Assert.assertEquals(java.time.LocalDate.of(2026, 12, 31), nextOccurrence(r, java.time.LocalDate.of(2026, 12, 1)))
+        val y = Recurring(name = "iCloud", amount = 200.0, yearly = true, nextDate = "2026-01-20")
+        org.junit.Assert.assertEquals(java.time.LocalDate.of(2027, 1, 20), nextOccurrence(y, java.time.LocalDate.of(2026, 11, 27)))
+    }
+
+    @Test fun categorySpendCombinesCreditAndExpenses() {
+        val p = Purchase(id = 1, cardId = 1, amount = 300.0, purchaseDate = "2026-11-10", months = 1, paidInstallments = 0, category = "Food", refunded = 50.0)
+        val e = Expense(amount = 100.0, date = "2026-11-12", category = "Food")
+        val m = monthCategorySpend(listOf(p), listOf(e), java.time.YearMonth.of(2026, 11))
+        org.junit.Assert.assertEquals(350.0, m["Food"]!!, 0.01)
+    }
 }

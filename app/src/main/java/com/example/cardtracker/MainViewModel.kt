@@ -29,6 +29,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val expenseTrash: StateFlow<List<Expense>> = db.expenseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val recurring: StateFlow<List<Recurring>> = db.recurringDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val income: StateFlow<List<Income>> = db.incomeDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val trash: StateFlow<List<Purchase>> = db.purchaseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -65,6 +71,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (e.id == 0) db.expenseDao().insert(e) else db.expenseDao().update(e)
         learn(e.merchant, e.category)
     }
+
+    fun saveRecurring(r: Recurring) = viewModelScope.launch { if (r.id == 0) db.recurringDao().insert(r) else db.recurringDao().update(r) }
+    fun deleteRecurring(r: Recurring) = viewModelScope.launch { db.recurringDao().delete(r) }
+    fun saveIncome(i: Income) = viewModelScope.launch { if (i.id == 0) db.incomeDao().insert(i) else db.incomeDao().update(i) }
+    fun deleteIncome(i: Income) = viewModelScope.launch { db.incomeDao().delete(i) }
 
     /** Moves an expense to the Trash (it can be restored). */
     fun trashExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = System.currentTimeMillis())) }
@@ -193,7 +204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -211,11 +222,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 db.withTransaction {
                     db.expenseDao().deleteAll()
+                    db.recurringDao().deleteAll()
+                    db.incomeDao().deleteAll()
                     db.purchaseDao().deleteAll()
                     db.cardDao().deleteAll()
                     data.cards.forEach { db.cardDao().insert(it) }
                     data.purchases.forEach { db.purchaseDao().insert(it) }
                     data.expenses.forEach { db.expenseDao().insert(it) }
+                    data.recurring.forEach { db.recurringDao().insert(it) }
+                    data.income.forEach { db.incomeDao().insert(it) }
                 }
             }
             message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses"

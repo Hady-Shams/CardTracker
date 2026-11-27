@@ -57,6 +57,14 @@ object Prefs {
     fun setRules(c: Context, m: Map<String, String>) =
         p(c).edit().putString("rules", org.json.JSONObject(m).toString()).apply()
     fun categoryFor(c: Context, merchant: String): String = rules(c)[ruleKey(merchant)] ?: "Other"
+    fun budgets(c: Context): Map<String, Double> {
+        val j = p(c).getString("catBudgets", null) ?: return emptyMap()
+        return try { val o = org.json.JSONObject(j); o.keys().asSequence().associateWith { o.getDouble(it) } } catch (_: Exception) { emptyMap() }
+    }
+    fun setBudgets(c: Context, m: Map<String, Double>) =
+        p(c).edit().putString("catBudgets", org.json.JSONObject(m).toString()).apply()
+    fun recurRemind(c: Context): Boolean = p(c).getBoolean("recurRemind", true)
+    fun setRecurRemind(c: Context, v: Boolean) = p(c).edit().putBoolean("recurRemind", v).apply()
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
 }
@@ -70,7 +78,7 @@ object Reminders {
     /** Schedules the next check at about 9:00 tomorrow or today (whichever is next). */
     fun schedule(c: Context) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        if (!Prefs.reminders(c)) { am.cancel(pending(c)); return }
+        if (!Prefs.reminders(c) && !Prefs.recurRemind(c)) { am.cancel(pending(c)); return }
         var at = LocalDateTime.now().withHour(9).withMinute(0).withSecond(0).withNano(0)
         if (!at.isAfter(LocalDateTime.now())) at = at.plusDays(1)
         val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -84,12 +92,34 @@ class ReminderReceiver : BroadcastReceiver() {
         Thread {
             try {
                 if (Prefs.reminders(context)) check(context)
+                if (Prefs.recurRemind(context)) checkRecurring(context)
             } catch (_: Exception) {
             } finally {
                 Reminders.schedule(context)
                 pr.finish()
             }
         }.start()
+    }
+
+    private fun checkRecurring(c: Context) {
+        val list = runBlocking { AppDatabase.get(c).recurringDao().all() }
+        val tomorrow = LocalDate.now().plusDays(1)
+        val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(NotificationChannel("recurring", "Recurring expenses", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        for (r in list) {
+            if (nextOccurrence(r, LocalDate.now()) != tomorrow) continue
+            val open = PendingIntent.getActivity(c, 2000 + r.id, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(c, "recurring")
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("Tomorrow: ${r.name}")
+                .setContentText("${money(r.amount)} is due tomorrow")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build()
+            try { NotificationManagerCompat.from(c).notify(2000 + r.id, n) } catch (_: SecurityException) {}
+        }
     }
 
     private fun check(c: Context) {

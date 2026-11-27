@@ -57,7 +57,7 @@ val C_CREDIT = Color(0xFF5B6CFF)
 val C_DEBIT = Color(0xFFF7B731)
 val C_CASH = Color(0xFF4CC9A0)
 
-private fun ymOf(d: String): YearMonth? = runCatching { YearMonth.from(LocalDate.parse(d)) }.getOrNull()
+internal fun ymOf(d: String): YearMonth? = runCatching { YearMonth.from(LocalDate.parse(d)) }.getOrNull()
 
 /** One line in the combined list. */
 data class Tx(val title: String, val type: String, val date: String, val amount: Double, val category: String, val purchase: Purchase?, val expense: Expense?)
@@ -90,6 +90,7 @@ fun ExpensesPage(
 ) {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
+    var query by remember { mutableStateOf("") }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
     val me = expenses.filter { ymOf(it.date) == ym }
     val credit = mp.sumOf { it.amount - it.refunded }
@@ -106,7 +107,15 @@ fun ExpensesPage(
         Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
     } + me.map { e -> Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e) })
         .sortedByDescending { it.date }
-    val shown = all.filter { filter == "ALL" || it.type == filter }
+    val searching = query.isNotBlank()
+    val q = query.trim().lowercase()
+    val pool = if (!searching) all else (
+        purchases.filter { p -> p.description.lowercase().contains(q) || (p.category ?: "").lowercase().contains(q) || (p.delayReason ?: "").lowercase().contains(q) || money(p.amount).contains(q) || p.amount.toString().contains(q) }
+            .map { p -> Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null) } +
+        expenses.filter { e -> e.merchant.lowercase().contains(q) || e.category.lowercase().contains(q) || e.note.lowercase().contains(q) || money(e.amount).contains(q) || e.amount.toString().contains(q) }
+            .map { e -> Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e) }
+        ).sortedByDescending { it.date }
+    val shown = pool.filter { filter == "ALL" || it.type == filter }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -117,6 +126,12 @@ fun ExpensesPage(
                 TextButton(onClick = { ym = ym.plusMonths(1) }) { Text(">") }
             }
         }
+        OutlinedTextField(
+            value = query, onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
+            placeholder = { Text("Search all expenses") },
+            trailingIcon = { if (searching) TextButton(onClick = { query = "" }) { Text("Clear") } }
+        )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onOpenMarked, modifier = Modifier.weight(1f)) {
                 Box(Modifier.size(10.dp).background(FLAG_RED, RoundedCornerShape(5.dp)))
@@ -221,7 +236,7 @@ fun ExpensesPage(
         }
         // list
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(if (filter == "ALL") "All transactions" else "${filter.lowercase().replaceFirstChar { it.uppercase() }} transactions", fontWeight = FontWeight.Bold)
+            Text(if (searching) "Search results (${shown.size})" else if (filter == "ALL") "All transactions" else "${filter.lowercase().replaceFirstChar { it.uppercase() }} transactions", fontWeight = FontWeight.Bold)
             if (filter != "ALL") TextButton(onClick = { filter = "ALL" }) { Text("Show all") }
         }
         if (shown.isEmpty()) Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -230,7 +245,7 @@ fun ExpensesPage(
         val perDay = DoubleArray(daysInMonth + 1)
         shown.forEach { t -> runCatching { LocalDate.parse(t.date).dayOfMonth }.getOrNull()?.let { perDay[it] += t.amount } }
         val maxDay = perDay.max()
-        if (maxDay > 0) {
+        if (maxDay > 0 && !searching) {
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(14.dp)) {
                     Text("Daily spending", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)

@@ -156,6 +156,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val trash by vm.trash.collectAsState()
     val expenses by vm.expenses.collectAsState()
     val expenseTrash by vm.expenseTrash.collectAsState()
+    val recurringList by vm.recurring.collectAsState()
+    val incomeList by vm.income.collectAsState()
     val flaggedList = purchases.filter { it.flagged }
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
@@ -218,7 +220,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         bottomBar = {
             androidx.compose.material3.NavigationBar {
-                listOf("Expenses" to "\uD83D\uDCB5", "Credit" to "\uD83D\uDCB3", "Stats" to "\uD83D\uDCCA", "Search" to "\uD83D\uDD0D", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                listOf("Expenses" to "\uD83D\uDCB5", "Credit" to "\uD83D\uDCB3", "Stats" to "\uD83D\uDCCA", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
                         selected = tab == i, onClick = { tab = i; if (i != 1) showCal = false },
                         icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
@@ -259,8 +261,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
-                    2 -> StatsDialog(cards, purchases) {}
-                    3 -> SearchDialog(cards, purchases, onOpen = { c, p -> purchaseTarget = c to p }, onClose = {})
+                    2 -> StatsDialog(cards, purchases, expenses) {}
+                    3 -> PlanPage(
+                        purchases = purchases, expenses = expenses, summaries = summaries, recurring = recurringList, income = incomeList,
+                        onSaveRecurring = { vm.saveRecurring(it) }, onDeleteRecurring = { vm.deleteRecurring(it) },
+                        onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
+                        onMonthlyBudgetSaved = { budget = Prefs.budget(ctx) }
+                    )
                     else -> SettingsDialog(
                         onClose = {},
                         onBudgetSaved = { budget = Prefs.budget(ctx) },
