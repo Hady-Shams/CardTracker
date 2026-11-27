@@ -86,6 +86,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -159,6 +160,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val recurringList by vm.recurring.collectAsState()
     val incomeList by vm.income.collectAsState()
     val flaggedList = purchases.filter { it.flagged }
+    val flaggedExpenses = expenses.filter { it.flagged }
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
@@ -220,7 +222,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         bottomBar = {
             androidx.compose.material3.NavigationBar {
-                listOf("Expenses" to "\uD83D\uDCB5", "Credit" to "\uD83D\uDCB3", "Stats" to "\uD83D\uDCCA", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                listOf("Expenses" to "\uD83D\uDCB5", "Credit" to "\uD83D\uDCB3", "Insights" to "\uD83D\uDCCA", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
                         selected = tab == i, onClick = { tab = i; if (i != 1) showCal = false },
                         icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
@@ -230,13 +232,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         topBar = {
             if (tab == 1) TopAppBar(
-                title = { Text("Credit tracker", fontWeight = FontWeight.SemiBold) },
+                title = { Text("Credit Tracker", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
-                    TextButton(onClick = {
+                    val tight = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    TextButton(contentPadding = tight, onClick = {
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
-                    }) { Text("Import SMS") }
-                    TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar") }
-                    TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }
+                    }) { Text("Import SMS", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                    TextButton(contentPadding = tight, onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                    TextButton(contentPadding = tight, onClick = { showTrash = true }) { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "", fontSize = 12.sp, maxLines = 1, softWrap = false) }
                 }
             )
         },
@@ -257,8 +260,28 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onEditExpense = { expenseTarget = it to it.type },
                         onEditPurchase = { c, p -> purchaseTarget = c to p },
                         onOpenCredit = { tab = 1 },
-                        trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size,
-                        onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true }
+                        trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size + flaggedExpenses.size,
+                        onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true },
+                        onTrashPurchase = { p ->
+                            vm.trashPurchase(p)
+                            scope.launch {
+                                val r = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                                    snackbar.showSnackbar("Moved to Trash", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                }
+                                if (r == SnackbarResult.ActionPerformed) vm.restorePurchase(p)
+                            }
+                        },
+                        onFlagPurchase = { vm.savePurchases(listOf(it.copy(flagged = !it.flagged))) },
+                        onTrashExpense = { e ->
+                            vm.trashExpense(e)
+                            scope.launch {
+                                val r = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                                    snackbar.showSnackbar("Expense moved to Trash", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                }
+                                if (r == SnackbarResult.ActionPerformed) vm.restoreExpense(e)
+                            }
+                        },
+                        onFlagExpense = { vm.flagExpense(it) }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, purchases, expenses) {}
@@ -313,10 +336,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 }
             }
             item(key = "totals") { Totals(summaries) }
-            if (flaggedList.isNotEmpty()) item(key = "marked") {
+            if (flaggedList.isNotEmpty() || flaggedExpenses.isNotEmpty()) item(key = "marked") {
                 OutlinedButton(onClick = { showMarked = true }, modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.size(10.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(5.dp)))
-                    Text("  Marked items (${flaggedList.size})")
+                    Text("  Marked items (${flaggedList.size + flaggedExpenses.size})")
                 }
             }
             if (cards.isEmpty()) {
@@ -491,7 +514,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             marked = flaggedList, cards = cards,
             onOpen = { c, pp -> showMarked = false; purchaseTarget = c to pp },
             onUnmark = { vm.savePurchases(listOf(it.copy(flagged = false))) },
-            onDismiss = { showMarked = false }
+            onDismiss = { showMarked = false },
+            markedExpenses = flaggedExpenses,
+            onOpenExpense = { showMarked = false; expenseTarget = it to it.type },
+            onUnmarkExpense = { vm.flagExpense(it) }
         )
     }
     if (showTrash) {

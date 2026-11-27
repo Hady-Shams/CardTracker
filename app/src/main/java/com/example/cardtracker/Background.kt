@@ -65,6 +65,34 @@ object Prefs {
         p(c).edit().putString("catBudgets", org.json.JSONObject(m).toString()).apply()
     fun recurRemind(c: Context): Boolean = p(c).getBoolean("recurRemind", true)
     fun setRecurRemind(c: Context, v: Boolean) = p(c).edit().putBoolean("recurRemind", v).apply()
+    /** Every setting as JSON, for the backup file. */
+    fun exportAll(c: Context): org.json.JSONObject {
+        val o = org.json.JSONObject()
+        p(c).all.forEach { (k, v) ->
+            when (v) {
+                is Boolean -> o.put(k, org.json.JSONObject().put("t", "b").put("v", v))
+                is Float -> o.put(k, org.json.JSONObject().put("t", "f").put("v", v.toDouble()))
+                is String -> o.put(k, org.json.JSONObject().put("t", "s").put("v", v))
+                is Int -> o.put(k, org.json.JSONObject().put("t", "i").put("v", v))
+                is Long -> o.put(k, org.json.JSONObject().put("t", "l").put("v", v))
+            }
+        }
+        return o
+    }
+    fun importAll(c: Context, o: org.json.JSONObject) {
+        val e = p(c).edit()
+        o.keys().forEach { k ->
+            val x = o.optJSONObject(k) ?: return@forEach
+            when (x.optString("t")) {
+                "b" -> e.putBoolean(k, x.getBoolean("v"))
+                "f" -> e.putFloat(k, x.getDouble("v").toFloat())
+                "s" -> e.putString(k, x.getString("v"))
+                "i" -> e.putInt(k, x.getInt("v"))
+                "l" -> e.putLong(k, x.getLong("v"))
+            }
+        }
+        e.apply()
+    }
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
 }

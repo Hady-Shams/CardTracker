@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
@@ -109,14 +110,24 @@ fun BudgetCard(budget: Double, purchases: List<Purchase>) {
 fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), onClose: () -> Unit) {
     val ctx = LocalContext.current
     var shopGroups by remember { mutableStateOf(Prefs.shopGroups(ctx)) }
-    FullScreen("Stats", onClose) {
+    FullScreen("Insights", onClose) {
         val months = (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }
         InsightsSection(purchases, expenses)
         HorizontalDivider()
-        Text("Spending per month, by card (last 6 months)", style = MaterialTheme.typography.titleMedium)
-        val perMonth = months.map { ym ->
-            cards.map { c -> spentIn(purchases.filter { it.cardId == c.id }, ym).coerceAtLeast(0.0) }
+        var byType by remember { mutableStateOf(true) }
+        Text("Spending per month (last 6 months)", style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.material3.FilterChip(byType, { byType = true }, { Text("Credit / Debit / Cash") })
+            androidx.compose.material3.FilterChip(!byType, { byType = false }, { Text("By card") })
         }
+        val perMonth = months.map { ym ->
+            if (byType) listOf(
+                spentIn(purchases, ym).coerceAtLeast(0.0),
+                expenses.filter { ymOf(it.date) == ym && it.type == "DEBIT" }.sumOf { it.amount },
+                expenses.filter { ymOf(it.date) == ym && it.type != "DEBIT" }.sumOf { it.amount }
+            ) else cards.map { c -> spentIn(purchases.filter { it.cardId == c.id }, ym).coerceAtLeast(0.0) }
+        }
+        val typeColors = listOf(C_CREDIT, C_DEBIT, C_CASH)
         val maxV = (perMonth.maxOfOrNull { it.sum() } ?: 0.0).coerceAtLeast(1.0)
         Canvas(Modifier.fillMaxWidth().height(180.dp)) {
             val slot = size.width / months.size
@@ -125,7 +136,7 @@ fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, expenses: List<Exp
                 var y = size.height
                 vals.forEachIndexed { ci, v ->
                     val h = (v / maxV * size.height * 0.95).toFloat()
-                    drawRect(PALETTE[ci % PALETTE.size], Offset(i * slot + (slot - barW) / 2, y - h), Size(barW, h))
+                    drawRect(if (byType) typeColors[ci] else PALETTE[ci % PALETTE.size], Offset(i * slot + (slot - barW) / 2, y - h), Size(barW, h))
                     y -= h
                 }
             }
@@ -138,7 +149,12 @@ fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, expenses: List<Exp
                 }
             }
         }
-        cards.forEachIndexed { i, c ->
+        if (byType) listOf("Credit", "Debit", "Cash").forEachIndexed { i, n ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(12.dp).background(typeColors[i]))
+                Text("  $n", style = MaterialTheme.typography.bodyMedium)
+            }
+        } else cards.forEachIndexed { i, c ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(12.dp).background(PALETTE[i % PALETTE.size]))
                 Text("  " + c.label, style = MaterialTheme.typography.bodyMedium)
@@ -434,8 +450,11 @@ fun SettingsDialog(
 @Composable
 fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
     val today = LocalDate.now()
-    val ym = YearMonth.from(today)
-    val last = ym.minusMonths(1)
+    var picked by remember { mutableStateOf(listOf(YearMonth.from(today), YearMonth.from(today).minusMonths(1))) }
+    var adding by remember { mutableStateOf(false) }
+    val sorted = picked.sortedDescending()
+    val ym = sorted.first()
+    val last = sorted.getOrNull(1) ?: ym.minusMonths(1)
     fun total(m: YearMonth) = purchases.filter { ymOf(it.purchaseDate) == m }.sumOf { it.amount - it.refunded } +
         expenses.filter { ymOf(it.date) == m }.sumOf { it.amount }
     val now = total(ym)
@@ -449,12 +468,22 @@ fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
     purchases.filter { ymOf(it.purchaseDate) == ym }.forEach { p -> runCatching { LocalDate.parse(p.purchaseDate).dayOfMonth }.getOrNull()?.let { perDay[it] = (perDay[it] ?: 0.0) + p.amount - p.refunded } }
     expenses.filter { ymOf(it.date) == ym }.forEach { e -> runCatching { LocalDate.parse(e.date).dayOfMonth }.getOrNull()?.let { perDay[it] = (perDay[it] ?: 0.0) + e.amount } }
     val busiest = perDay.maxByOrNull { it.value }
-    val avg = now / today.dayOfMonth.coerceAtLeast(1)
+    val daysCount = if (ym == YearMonth.from(today)) today.dayOfMonth else ym.lengthOfMonth()
+    val avg = now / daysCount.coerceAtLeast(1)
+    fun mn(m: YearMonth) = "${m.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${m.year}"
     val ink = Color(0xFF1B1B1B)
-    Text("Insights", style = MaterialTheme.typography.titleMedium)
+    Text("Insights by month", style = MaterialTheme.typography.titleMedium)
+    Text("Pick the months to compare. Tap a month to remove it.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        sorted.forEach { m ->
+            androidx.compose.material3.FilterChip(true, { if (picked.size > 1) picked = picked - m }, { Text(mn(m) + if (picked.size > 1) "  \u2715" else "") })
+        }
+        androidx.compose.material3.OutlinedButton(onClick = { adding = true }) { Text("+ Add month") }
+    }
+    if (adding) MonthPickerDialog(ym, onPick = { if (it !in picked) picked = picked + it; adding = false }, onDismiss = { adding = false })
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).background(Color(0xFFF26B3A), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
-            Text("vs last month", color = Color.White, style = MaterialTheme.typography.labelMedium)
+            Text("${mn(ym)} vs ${mn(last)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(if (pct == null) "-" else (if (pct >= 0) "+" else "") + "$pct%", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("${money(now).substringBefore('.')} vs ${money(before).substringBefore('.')}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
         }
@@ -471,5 +500,55 @@ fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
         }
         if (busiest != null) Text("Busiest day: ${busiest.key} ${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} (${money(busiest.value).substringBefore('.')})", color = ink, style = MaterialTheme.typography.labelSmall)
     }
-    Text("All spending: credit, debit and cash, this month.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (ym == YearMonth.from(today)) {
+        val forecast = now / today.dayOfMonth.coerceAtLeast(1) * ym.lengthOfMonth()
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
+            Text("Month-end forecast", fontWeight = FontWeight.Bold)
+            Text("EGP ${money(forecast).substringBefore('.')}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+            Text("If you keep spending EGP ${money(avg).substringBefore('.')} a day. Spent so far: ${money(now).substringBefore('.')}.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    run {
+        val asc = sorted.reversed()
+        fun catOf(m: YearMonth): Map<String, Double> =
+            (purchases.filter { ymOf(it.purchaseDate) == m }.map { (it.category?.takeIf { c -> c.isNotBlank() } ?: "Other") to (it.amount - it.refunded) } +
+                expenses.filter { ymOf(it.date) == m }.map { it.category.ifBlank { "Other" } to it.amount }).groupBy { it.first }.mapValues { e -> e.value.sumOf { it.second } }
+        val maps = asc.map { catOf(it) }
+        val cats = maps.flatMap { it.keys }.distinct().sortedByDescending { c -> maps.sumOf { it[c] ?: 0.0 } }.take(8)
+        if (cats.isNotEmpty()) Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Categories by month", fontWeight = FontWeight.Bold)
+            Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row {
+                    Text("", Modifier.width(96.dp))
+                    asc.forEach { m -> Text(mn(m), Modifier.width(76.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
+                }
+                cats.forEach { c ->
+                    Row {
+                        Text(c, Modifier.width(96.dp), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                        maps.forEach { mp -> Text(money(mp[c] ?: 0.0).substringBefore('.'), Modifier.width(76.dp), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
+                    }
+                }
+            }
+        }
+    }
+    if (sorted.size > 2) {
+        val asc = sorted.reversed()
+        val maxT = asc.maxOf { total(it) }.coerceAtLeast(1.0)
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("All picked months", fontWeight = FontWeight.Bold)
+            asc.forEachIndexed { i, m ->
+                val t = total(m)
+                val prev = if (i > 0) total(asc[i - 1]) else 0.0
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(mn(m), Modifier.width(72.dp), style = MaterialTheme.typography.labelMedium)
+                    Box(Modifier.weight(1f).height(14.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, androidx.compose.foundation.shape.RoundedCornerShape(7.dp))) {
+                        Box(Modifier.fillMaxWidth((t / maxT).toFloat().coerceIn(0.02f, 1f)).height(14.dp).background(Color(0xFFF26B3A), androidx.compose.foundation.shape.RoundedCornerShape(7.dp)))
+                    }
+                    Text(money(t).substringBefore('.'), Modifier.width(64.dp), style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                    Text(if (i > 0 && prev > 0) { val p = Math.round((t - prev) / prev * 100).toInt(); (if (p >= 0) "+" else "") + "$p%" } else "", Modifier.width(48.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
+        }
+    }
+    Text("Top merchant, average and busiest day are for ${mn(ym)} (the latest picked month).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

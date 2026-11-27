@@ -79,6 +79,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves an expense to the Trash (it can be restored). */
     fun trashExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = System.currentTimeMillis())) }
+    fun flagExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(flagged = !e.flagged)) }
     fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = null)) }
     fun deleteExpenseForever(e: Expense) = viewModelScope.launch { db.expenseDao().delete(e) }
 
@@ -204,7 +205,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()))
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -232,8 +233,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     data.recurring.forEach { db.recurringDao().insert(it) }
                     data.income.forEach { db.incomeDao().insert(it) }
                 }
+                data.settings?.let { Prefs.importAll(getApplication(), it) }
             }
-            message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses"
+            message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses" + (if (data.settings != null) " and settings. Reopen the app to apply theme and lock." else "")
         } catch (e: Exception) {
             message.value = "Restore failed, nothing changed: ${e.message}"
         }

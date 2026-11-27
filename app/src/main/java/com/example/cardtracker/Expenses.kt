@@ -1,6 +1,12 @@
 package com.example.cardtracker
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -45,6 +51,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,11 +93,18 @@ fun ExpensesPage(
     trashCount: Int = 0,
     markedCount: Int = 0,
     onOpenTrash: () -> Unit = {},
-    onOpenMarked: () -> Unit = {}
+    onOpenMarked: () -> Unit = {},
+    onTrashPurchase: (Purchase) -> Unit = {},
+    onFlagPurchase: (Purchase) -> Unit = {},
+    onTrashExpense: (Expense) -> Unit = {},
+    onFlagExpense: (Expense) -> Unit = {}
 ) {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
     var query by remember { mutableStateOf("") }
+    var pickMonth by remember { mutableStateOf(false) }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    var selDay by remember(ym) { mutableStateOf<Int?>(null) }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
     val me = expenses.filter { ymOf(it.date) == ym }
     val credit = mp.sumOf { it.amount - it.refunded }
@@ -120,10 +134,8 @@ fun ExpensesPage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Expenses Tracker", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { ym = ym.minusMonths(1) }) { Text("<") }
-                Text("${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${ym.year}", style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = { ym = ym.plusMonths(1) }) { Text(">") }
+            OutlinedButton(onClick = { pickMonth = true }) {
+                Text("${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${ym.year}  \u25BE")
             }
         }
         OutlinedTextField(
@@ -237,7 +249,13 @@ fun ExpensesPage(
         // list
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(if (searching) "Search results (${shown.size})" else if (filter == "ALL") "All transactions" else "${filter.lowercase().replaceFirstChar { it.uppercase() }} transactions", fontWeight = FontWeight.Bold)
-            if (filter != "ALL") TextButton(onClick = { filter = "ALL" }) { Text("Show all") }
+            Row {
+                if (filter != "ALL") TextButton(onClick = { filter = "ALL" }) { Text("Show all") }
+                val dayKeys = shown.map { it.date }.distinct()
+                if (dayKeys.size > 1) TextButton(onClick = { collapsed = if (collapsed.size >= dayKeys.size) emptySet() else dayKeys.toSet() }) {
+                    Text(if (collapsed.size >= dayKeys.size) "Expand all" else "Collapse all")
+                }
+            }
         }
         if (shown.isEmpty()) Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
         // daily bars for the month (shown list)
@@ -246,21 +264,40 @@ fun ExpensesPage(
         shown.forEach { t -> runCatching { LocalDate.parse(t.date).dayOfMonth }.getOrNull()?.let { perDay[it] += t.amount } }
         val maxDay = perDay.max()
         if (maxDay > 0 && !searching) {
+            val topDay = (1..daysInMonth).maxByOrNull { perDay[it] } ?: 1
+            fun dlabel(d: Int): String {
+                val dt = ym.atDay(d)
+                return "${dt.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} $d ${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }}"
+            }
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(14.dp)) {
-                    Text("Daily spending", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Daily spending", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(selDay?.let { "${dlabel(it)}:  EGP ${money(perDay[it]).substringBefore('.')}" } ?: "Tap a bar",
+                            style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                            color = if (selDay != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     val barCol = MaterialTheme.colorScheme.primary
-                    Canvas(Modifier.fillMaxWidth().height(56.dp).padding(top = 8.dp)) {
+                    val dimCol = barCol.copy(alpha = 0.45f)
+                    Canvas(Modifier.fillMaxWidth().height(80.dp).padding(top = 8.dp).pointerInput(daysInMonth) {
+                        detectTapGestures { pos ->
+                            val slot = size.width.toFloat() / daysInMonth
+                            val d = (pos.x / slot).toInt() + 1
+                            selDay = if (d in 1..daysInMonth && d != selDay) d else null
+                        }
+                    }) {
                         val slot = size.width / daysInMonth
                         for (d in 1..daysInMonth) {
                             val h = (perDay[d] / maxDay * size.height).toFloat()
-                            if (h > 0f) drawRect(barCol, Offset((d - 1) * slot + slot * 0.15f, size.height - h), Size(slot * 0.7f, h))
+                            if (h > 0f) drawRect(if (selDay == null || selDay == d) barCol else dimCol, Offset((d - 1) * slot + slot * 0.15f, size.height - h), Size(slot * 0.7f, h))
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("$daysInMonth", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    Text("Highest day: ${dlabel(topDay)}, EGP ${money(perDay[topDay]).substringBefore('.')}",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -278,26 +315,23 @@ fun ExpensesPage(
                     Box(Modifier.padding(top = 4.dp).size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)))
                 }
                 Column(Modifier.weight(1f).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                        Text(money(txs.sumOf { it.amount }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val open = date !in collapsed
+                    Row(Modifier.fillMaxWidth().clickable { collapsed = if (open) collapsed + date else collapsed - date }, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text((if (open) "\u25BE  " else "\u25B8  ") + label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                        Text(money(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    txs.forEach { tx ->
+                    if (open) txs.forEach { tx ->
                         val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
-                        val flagged = tx.purchase?.flagged == true
-                        Row(
-                            Modifier.fillMaxWidth().background(if (flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
-                                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                                .clickable {
-                                    if (tx.expense != null) onEditExpense(tx.expense)
-                                    else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
-                                }.padding(vertical = 10.dp, horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        val flagged = tx.purchase?.flagged == true || tx.expense?.flagged == true
+                        SwipeTxRow(
+                            flagged = flagged,
+                            onClick = {
+                                if (tx.expense != null) onEditExpense(tx.expense)
+                                else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
+                            },
+                            onTrash = { if (tx.expense != null) onTrashExpense(tx.expense) else tx.purchase?.let(onTrashPurchase) },
+                            onFlag = { if (tx.expense != null) onFlagExpense(tx.expense) else tx.purchase?.let(onFlagPurchase) }
                         ) {
-                            if (flagged) {
-                                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
-                                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                            }
                             Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
                                 Text(tx.title, fontWeight = FontWeight.SemiBold)
@@ -312,6 +346,7 @@ fun ExpensesPage(
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
+    if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false })
 }
 
 @Composable
@@ -322,6 +357,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
     var type by remember { mutableStateOf(initial?.type ?: defaultType) }
     var cat by remember { mutableStateOf(initial?.category?.takeIf { it.isNotBlank() }) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
+    var flagged by remember { mutableStateOf(initial?.flagged ?: false) }
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -337,6 +373,10 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
                 DateField("Date", date, false) { date = it }
                 CategoryPicker(cat) { cat = it }
                 Field("Notes (optional)", note) { note = it }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Mark this expense (red)")
+                    Switch(flagged, { flagged = it })
+                }
                 if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             }
@@ -346,7 +386,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
                 val a = amount.toDoubleOrNull()
                 val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
                 if (a == null || a <= 0 || d == null) error = true
-                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey))
+                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -423,13 +463,32 @@ fun AppearanceAndCategories(onThemeChanged: (Boolean) -> Unit) {
 }
 
 @Composable
-fun MarkedDialog(marked: List<Purchase>, cards: List<Card>, onOpen: (Card, Purchase) -> Unit, onUnmark: (Purchase) -> Unit, onDismiss: () -> Unit) {
+fun MarkedDialog(marked: List<Purchase>, cards: List<Card>, onOpen: (Card, Purchase) -> Unit, onUnmark: (Purchase) -> Unit, onDismiss: () -> Unit,
+                 markedExpenses: List<Expense> = emptyList(), onOpenExpense: (Expense) -> Unit = {}, onUnmarkExpense: (Expense) -> Unit = {}) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Marked items (${marked.size})") },
+        title = { Text("Marked items (${marked.size + markedExpenses.size})") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (marked.isEmpty()) Text("Nothing marked. Swipe a purchase to the right to mark it.")
+                if (marked.isEmpty() && markedExpenses.isEmpty()) Text("Nothing marked. Swipe a row to the right to mark it.")
+                markedExpenses.sortedByDescending { it.date }.forEach { e ->
+                    Row(
+                        Modifier.fillMaxWidth().background(FLAG_RED.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                            .clickable { onOpenExpense(e) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Text(e.merchant.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
+                            Text("${e.date} | ${e.type.lowercase().replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(money(e.amount), fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { onUnmarkExpense(e) }) { Text("Unmark", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
                 marked.sortedByDescending { it.purchaseDate }.forEach { p ->
                     val card = cards.firstOrNull { it.id == p.cardId }
                     Row(
@@ -453,4 +512,83 @@ fun MarkedDialog(marked: List<Purchase>, cards: List<Card>, onOpen: (Card, Purch
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+}
+
+
+/** Pick a month and a year directly. */
+@Composable
+fun MonthPickerDialog(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -> Unit) {
+    var year by remember { mutableStateOf(current.year) }
+    val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Choose month") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { year-- }) { Text("<") }
+                    Text("$year", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { year++ }) { Text(">") }
+                }
+                names.chunked(3).forEachIndexed { r, row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEachIndexed { c, n ->
+                            val m = r * 3 + c + 1
+                            val on = year == current.year && m == current.monthValue
+                            FilterChip(on, { onPick(YearMonth.of(year, m)) }, { Text(n, Modifier.fillMaxWidth(), textAlign = TextAlign.Center) }, Modifier.weight(1f))
+                        }
+                    }
+                }
+                TextButton(onClick = { onPick(YearMonth.now()) }) { Text("This month") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+/** A transaction row: drag right to mark, drag left to move to Trash (same as the Credit page). */
+@Composable
+fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFlag: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    var off by remember { mutableStateOf(0f) }
+    var w by remember { mutableStateOf(1) }
+    val shape = RoundedCornerShape(16.dp)
+    Box(Modifier.fillMaxWidth().clip(shape).onSizeChanged { w = it.width.coerceAtLeast(1) }) {
+        if (off != 0f) {
+            Row(
+                Modifier.matchParentSize().background(if (off < 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 16.dp),
+                horizontalArrangement = if (off < 0) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val ready = kotlin.math.abs(off) > w * 0.55f
+                Text(
+                    (if (off < 0) "Move to Trash" else if (flagged) "Remove mark" else "Mark") + if (ready) "  - release" else "  - keep dragging",
+                    color = if (off < 0) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }
+                .pointerInput(flagged) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (off < -w * 0.55f) onTrash() else if (off > w * 0.55f) onFlag()
+                            off = 0f
+                        },
+                        onDragCancel = { off = 0f },
+                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
+                    )
+                }
+                .background(if (flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                .clickable { onClick() }.padding(vertical = 10.dp, horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (flagged) {
+                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+            }
+            content()
+        }
+    }
 }
