@@ -9,7 +9,7 @@ import java.time.ZoneId
  * Everything you may need to tune once real bank messages are available lives in this file:
  * the word lists and regexes below.
  */
-data class ParsedTx(val amount: Double, val merchant: String?, val last4: String?)
+data class ParsedTx(val amount: Double, val merchant: String?, val last4: String?, val debit: Boolean = false)
 
 object SmsParser {
 
@@ -69,7 +69,6 @@ object SmsParser {
     fun parse(body: String): ParsedTx? {
         val text = westernDigits(body.trim())
         val lower = text.lowercase()
-        if (isDebit(text)) return null
 
         for (r in planRegexes) {
             val m = r.find(text) ?: continue
@@ -90,7 +89,7 @@ object SmsParser {
             .firstNotNullOfOrNull { it.find(text)?.groupValues?.get(1)?.trim() }
             ?.takeIf { it.isNotBlank() }
         val last4 = last4Regex.find(text)?.groupValues?.get(1)
-        return ParsedTx(amount, merchant, last4)
+        return ParsedTx(amount, merchant, last4, isDebit(text))
     }
 }
 
@@ -115,7 +114,7 @@ data class ImportStats(
 
     fun summary(): String =
         "Scanned $scanned messages: $added added, $duplicate already imported, " +
-            "$unparsed could not be read, $ignored ignored (OTP, refund...)."
+            "$unparsed could not be read, $ignored ignored (OTP, refund...). Debit messages are saved as Debit expenses."
 }
 
 object SmsImporter {
@@ -141,13 +140,25 @@ object SmsImporter {
 
     private fun skipResult(body: String): Result {
         val lower = body.lowercase()
-        return if (SmsParser.isDebit(body) || SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
+        return if (SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
     }
 
-    private suspend fun insert(db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
+    private suspend fun insert(ctx: Context, db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         val key = (sender + "|" + body.trim() + "|" + date).hashCode().toString() + "-" + body.trim().length
         val desc = parsed.merchant ?: "SMS purchase"
+        val cat = Prefs.categoryFor(ctx, desc)
+        if (parsed.debit) {
+            val ed = db.expenseDao()
+            val same = ed.similar(parsed.amount, date, desc)
+            if (same.isNotEmpty()) {
+                val keyless = same.firstOrNull { it.smsKey == null }
+                if (keyless != null && same.none { it.smsKey == key }) ed.update(keyless.copy(smsKey = key))
+                return Result.DUPLICATE
+            }
+            val id = ed.insertIgnore(Expense(amount = parsed.amount, date = date, merchant = desc, category = cat, type = "DEBIT", smsKey = key))
+            return if (id == -1L) Result.DUPLICATE else Result.ADDED
+        }
         // Already imported earlier (also catches old rows without a key, and rows in the Trash)?
         val same = db.purchaseDao().similar(parsed.amount, date, desc)
         if (same.any { it.smsKey == key }) return Result.DUPLICATE
@@ -162,6 +173,7 @@ object SmsImporter {
                 amount = parsed.amount,
                 purchaseDate = date,
                 description = desc,
+                category = cat,
                 smsKey = key
             )
         )
@@ -178,7 +190,7 @@ object SmsImporter {
         val card = matches.firstOrNull { parsed.last4 != null && it.last4 == parsed.last4 }
             ?: matches.firstOrNull { it.last4 == null }
             ?: matches.first()
-        return insert(db, card, parsed, sender, body, millis)
+        return insert(ctx, db, card, parsed, sender, body, millis)
     }
 
     /** Manual path: the user picked the messages and the card. */
@@ -187,7 +199,7 @@ object SmsImporter {
         var st = ImportStats()
         for (m in msgs) {
             val parsed = SmsParser.parse(m.body)
-            val r = if (parsed == null) skipResult(m.body) else insert(db, card, parsed, m.address, m.body, m.date)
+            val r = if (parsed == null) skipResult(m.body) else insert(ctx, db, card, parsed, m.address, m.body, m.date)
             st = st.copy(scanned = st.scanned + 1)
             st = when (r) {
                 Result.ADDED -> st.copy(added = st.added + 1)

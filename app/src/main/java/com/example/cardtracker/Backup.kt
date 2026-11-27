@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Backup {
-    fun toJson(cards: List<Card>, purchases: List<Purchase>): String {
+    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList()): String {
         val root = JSONObject()
         root.put("app", "CardTracker")
         root.put("format", 1)
@@ -15,7 +15,7 @@ object Backup {
                 put("smsSender", c.smsSender ?: JSONObject.NULL)
                 put("cycleStartDay", c.cycleStartDay); put("lastPayDay", c.lastPayDay)
                 put("creditLimit", c.creditLimit); put("dueOverride", c.dueOverride ?: JSONObject.NULL)
-                put("sortOrder", c.sortOrder)
+                put("sortOrder", c.sortOrder); put("owedOverride", c.owedOverride ?: JSONObject.NULL)
             })
         }
         val pa = JSONArray()
@@ -28,16 +28,25 @@ object Backup {
                 put("smsKey", p.smsKey ?: JSONObject.NULL)
                 put("installmentAmount", p.installmentAmount ?: JSONObject.NULL)
                 put("deletedAt", p.deletedAt ?: JSONObject.NULL)
-                put("refunded", p.refunded); put("flagged", p.flagged); put("manualOrder", p.manualOrder)
+                put("refunded", p.refunded); put("flagged", p.flagged); put("manualOrder", p.manualOrder); put("category", p.category ?: JSONObject.NULL)
             })
         }
-        root.put("cards", ca); root.put("purchases", pa)
+        val ea = JSONArray()
+        expenses.forEach { e ->
+            ea.put(JSONObject().apply {
+                put("id", e.id); put("amount", e.amount); put("date", e.date); put("merchant", e.merchant)
+                put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL)
+            })
+        }
+        root.put("cards", ca); root.put("purchases", pa); root.put("expenses", ea)
         return root.toString(2)
     }
 
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else getString(k)
 
-    fun parse(text: String): Pair<List<Card>, List<Purchase>> {
+    data class Data(val cards: List<Card>, val purchases: List<Purchase>, val expenses: List<Expense>)
+
+    fun parse(text: String): Data {
         val root = JSONObject(text)
         require(root.optString("app") == "CardTracker") { "Not a Card Tracker backup" }
         val cards = (0 until root.getJSONArray("cards").length()).map { i ->
@@ -46,7 +55,8 @@ object Backup {
                 id = o.getInt("id"), name = o.getString("name"), last4 = o.str("last4"),
                 smsSender = o.str("smsSender"), cycleStartDay = o.getInt("cycleStartDay"),
                 lastPayDay = o.getInt("lastPayDay"), creditLimit = o.getDouble("creditLimit"),
-                dueOverride = o.str("dueOverride"), sortOrder = o.optInt("sortOrder", 0)
+                dueOverride = o.str("dueOverride"), sortOrder = o.optInt("sortOrder", 0),
+                owedOverride = if (o.isNull("owedOverride") || !o.has("owedOverride")) null else o.getDouble("owedOverride")
             )
         }
         val ps = (0 until root.getJSONArray("purchases").length()).map { i ->
@@ -60,9 +70,18 @@ object Backup {
                 installmentAmount = if (o.isNull("installmentAmount")) null else o.getDouble("installmentAmount"),
                 deletedAt = if (o.isNull("deletedAt")) null else o.getLong("deletedAt"),
                 refunded = o.optDouble("refunded", 0.0),
-                flagged = o.optBoolean("flagged", false), manualOrder = o.optInt("manualOrder", 0)
+                flagged = o.optBoolean("flagged", false), manualOrder = o.optInt("manualOrder", 0),
+                category = if (o.isNull("category")) null else o.optString("category")
             )
         }
-        return cards to ps
+        val ex = if (!root.has("expenses")) emptyList() else (0 until root.getJSONArray("expenses").length()).map { i ->
+            val o = root.getJSONArray("expenses").getJSONObject(i)
+            Expense(
+                id = o.getInt("id"), amount = o.getDouble("amount"), date = o.getString("date"),
+                merchant = o.optString("merchant", ""), category = o.optString("category", ""),
+                type = o.optString("type", "CASH"), note = o.optString("note", ""), smsKey = o.str("smsKey")
+            )
+        }
+        return Data(cards, ps, ex)
     }
 }

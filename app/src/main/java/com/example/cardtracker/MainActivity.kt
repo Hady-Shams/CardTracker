@@ -80,6 +80,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,13 +115,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Reminders.schedule(this)
         setContent {
-            val dark = isSystemInDarkTheme()
-            val scheme = when {
-                Build.VERSION.SDK_INT >= 31 ->
-                    if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
-                dark -> darkColorScheme()
-                else -> lightColorScheme()
-            }
+            var dark by remember { mutableStateOf(Prefs.dark(this@MainActivity)) }
+            val scheme = if (dark) bentoDark else bentoLight
             MaterialTheme(colorScheme = scheme) {
                 Surface(Modifier.fillMaxSize()) {
                     val c = LocalContext.current
@@ -130,7 +126,7 @@ class MainActivity : ComponentActivity() {
                         suppress = false
                     }
                     if (locked) LockScreen(onUnlocked = { unlocked = true; locked = false })
-                    else App(onLockChanged = { on -> unlocked = true; if (!on) locked = false })
+                    else App(onLockChanged = { on -> unlocked = true; if (!on) locked = false }, onThemeChanged = { dark = it })
                 }
             }
         }
@@ -149,11 +145,12 @@ private fun smsGranted(ctx: android.content.Context) = SMS_PERMISSIONS.all {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) {
+fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, onThemeChanged: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
     val cards by vm.cards.collectAsState()
     val purchases by vm.purchases.collectAsState()
     val trash by vm.trash.collectAsState()
+    val expenses by vm.expenses.collectAsState()
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
@@ -185,7 +182,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
     var dueTarget by remember { mutableStateOf<Card?>(null) }
     var showTrash by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
-    androidx.activity.compose.BackHandler(enabled = tab != 0) { tab = 0 }
+    var showCal by remember { mutableStateOf(false) }
+    var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
+    var owedTarget by remember { mutableStateOf<CardSummary?>(null) }
+    androidx.activity.compose.BackHandler(enabled = tab != 0) { if (showCal) showCal = false else tab = 0 }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -211,37 +211,45 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
     Scaffold(
         bottomBar = {
             androidx.compose.material3.NavigationBar {
-                listOf("Home" to "\uD83C\uDFE0", "Calendar" to "\uD83D\uDCC5", "Stats" to "\uD83D\uDCCA", "Search" to "\uD83D\uDD0D", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                listOf("Expenses" to "\uD83D\uDCB5", "Credit" to "\uD83D\uDCB3", "Stats" to "\uD83D\uDCCA", "Search" to "\uD83D\uDD0D", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
-                        selected = tab == i, onClick = { tab = i },
+                        selected = tab == i, onClick = { tab = i; if (i != 1) showCal = false },
                         icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
                     )
                 }
             }
         },
         topBar = {
-            if (tab == 0) TopAppBar(
-                title = { Text("Card Tracker", fontWeight = FontWeight.SemiBold) },
+            if (tab == 1) TopAppBar(
+                title = { Text("Credit tracker", fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TextButton(onClick = {
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
+                    TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar") }
                     TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.isNotEmpty()) " (${trash.size})" else "") }
                 }
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == 0) ExtendedFloatingActionButton(onClick = {
+            if (tab == 1 && !showCal) ExtendedFloatingActionButton(onClick = {
                 editingCard = null
                 showCardDialog = true
             }) { Text("+ Add card") }
         }
     ) { pad ->
-        if (tab != 0) {
+        if (tab != 1 || showCal) {
             Box(Modifier.fillMaxSize().padding(pad)) {
-                when (tab) {
-                    1 -> CalendarDialog(cards, purchases) {}
+                when (if (tab == 1) 10 else tab) {
+                    0 -> ExpensesPage(
+                        cards = cards, summaries = summaries, purchases = purchases, expenses = expenses, budget = budget,
+                        onAdd = { expenseTarget = null to it },
+                        onEditExpense = { expenseTarget = it to it.type },
+                        onEditPurchase = { c, p -> purchaseTarget = c to p },
+                        onOpenCredit = { tab = 1 }
+                    )
+                    10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, purchases) {}
                     3 -> SearchDialog(cards, purchases, onOpen = { c, p -> purchaseTarget = c to p }, onClose = {})
                     else -> SettingsDialog(
@@ -256,6 +264,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
                             restoreLauncher.launch(arrayOf("*/*"))
                         },
                         onLockChanged = onLockChanged,
+                        onThemeChanged = onThemeChanged,
                         toast = { vm.message.value = it }
                     )
                 }
@@ -288,7 +297,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
                 }
             }
             item(key = "totals") { Totals(summaries) }
-            if (budget > 0) item(key = "budget") { BudgetCard(budget, purchases) }
             if (cards.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -369,7 +377,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
                     },
                     onUnpay = { vm.unpayLast(s.card, purchases) },
                     onSavePurchases = { vm.savePurchases(it) },
-                    onEditDue = { dueTarget = s.card }
+                    onEditDue = { dueTarget = s.card },
+                    onEditOwed = { owedTarget = s },
+                    onResetOwed = { vm.setOwed(s.card, null) }
                 )
             }
         }
@@ -432,6 +442,27 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
             confirmButton = { TextButton(onClick = { vm.restoreFrom(uri); pendingRestore = null }) { Text("Restore") } },
             dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
         )
+    }
+    expenseTarget?.let { (e, type) ->
+        ExpenseDialog(
+            initial = e, defaultType = type,
+            onDismiss = { expenseTarget = null },
+            onSave = { vm.saveExpense(it); expenseTarget = null },
+            onDelete = if (e != null) {
+                {
+                    vm.deleteExpense(e); expenseTarget = null
+                    scope.launch {
+                        val r = kotlinx.coroutines.withTimeoutOrNull(4000L) {
+                            snackbar.showSnackbar("Expense deleted", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                        }
+                        if (r == SnackbarResult.ActionPerformed) vm.restoreExpense(e)
+                    }
+                }
+            } else null
+        )
+    }
+    owedTarget?.let { s ->
+        OwedDialog(s.card, s.remaining, s.owedDefault, s.owedOverridden, onSave = { vm.setOwed(s.card, it); owedTarget = null }, onDismiss = { owedTarget = null })
     }
     if (showTrash) {
         TrashDialog(
@@ -512,7 +543,9 @@ fun CardItem(
     onPay: () -> Unit,
     onUnpay: () -> Unit,
     onSavePurchases: (List<Purchase>) -> Unit,
-    onEditDue: () -> Unit
+    onEditDue: () -> Unit,
+    onEditOwed: () -> Unit,
+    onResetOwed: () -> Unit
 ) {
     M3Card(Modifier.fillMaxWidth().then(modifier)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -538,10 +571,14 @@ fun CardItem(
 
             Row(Modifier.fillMaxWidth()) {
                 Stat("Limit", money(s.card.creditLimit), Modifier.weight(1f))
-                Stat("Owed", money(s.remaining), Modifier.weight(1f))
+                Stat(if (s.owedOverridden) "Owed (edited)" else "Owed", money(s.remaining), Modifier.weight(1f))
                 Stat("Available", money(s.available), Modifier.weight(1f))
             }
 
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onEditOwed) { Text("Edit owed") }
+                if (s.owedOverridden) TextButton(onClick = onResetOwed) { Text("Reset to default (${money(s.owedDefault)})") }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "Last payment day: ${s.card.lastPayDay} of each month",
@@ -711,6 +748,7 @@ fun PurchaseRow(
                         append(if (e.paid) " \u2022 PAID" else " \u2022 unpaid")
                         if (p.months > 1) append(" \u2022 total ${money(p.amount - p.refunded)}")
                         if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
+                        if (!p.category.isNullOrBlank()) append(" \u2022 ${p.category}")
                         if (p.smsKey != null) append(" \u2022 SMS")
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -920,6 +958,7 @@ fun PurchaseDialog(
     var months by remember { mutableStateOf((initial?.months ?: 1).toString()) }
     var paid by remember { mutableStateOf((initial?.paidInstallments ?: 0).toString()) }
     var reason by remember { mutableStateOf(initial?.delayReason ?: "") }
+    var category by remember { mutableStateOf(initial?.category?.takeIf { it.isNotBlank() }) }
     var error by remember { mutableStateOf(false) }
 
     val amountV = amount.toDoubleOrNull()
@@ -944,6 +983,7 @@ fun PurchaseDialog(
             ) {
                 Field("Merchant name", description) { description = it }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                CategoryPicker(category) { category = it }
                 DateField("Purchase date", purchaseDate, false) { purchaseDate = it }
                 DateField("Settlement date (empty = same as purchase)", settlement, true) { settlement = it }
                 Field("Installment months (1 = normal)", months, KeyboardType.Number) { months = it }
@@ -997,6 +1037,7 @@ fun PurchaseDialog(
                             smsKey = initial?.smsKey,
                             refunded = refundV!!,
                             flagged = initial?.flagged ?: false,
+                            category = category,
                             manualOrder = initial?.manualOrder ?: 0,
                             installmentAmount = if (m > 1) (if (instEdited) instText.toDoubleOrNull() else autoInst) else null
                         )
@@ -1034,3 +1075,34 @@ fun LockScreen(onUnlocked: () -> Unit) {
         Button(onClick = { ask() }) { Text("Unlock") }
     }
 }
+
+
+val bentoLight = lightColorScheme(
+    primary = Color(0xFFF26B3A), onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE0D2), onPrimaryContainer = Color(0xFF5A1F00),
+    secondary = Color(0xFF5B6CFF), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE1E4FF), onSecondaryContainer = Color(0xFF1D2B53),
+    tertiary = Color(0xFFF7B731), onTertiary = Color(0xFF3A2800),
+    tertiaryContainer = Color(0xFFFFEFC2), onTertiaryContainer = Color(0xFF4A3300),
+    background = Color(0xFFFBF6EF), onBackground = Color(0xFF2E2118),
+    surface = Color(0xFFFBF6EF), onSurface = Color(0xFF2E2118),
+    surfaceVariant = Color(0xFFEFE5D8), onSurfaceVariant = Color(0xFF6B5A4B),
+    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFFFFFFF),
+    surfaceContainerHighest = Color(0xFFF1E8DB), surfaceContainerLow = Color(0xFFFFFFFF),
+    outline = Color(0xFFB9A996)
+)
+
+val bentoDark = darkColorScheme(
+    primary = Color(0xFFFF8A5C), onPrimary = Color(0xFF3A1300),
+    primaryContainer = Color(0xFF7A3418), onPrimaryContainer = Color(0xFFFFDBCC),
+    secondary = Color(0xFF9AA6FF), onSecondary = Color(0xFF14196B),
+    secondaryContainer = Color(0xFF2D3570), onSecondaryContainer = Color(0xFFDDE1FF),
+    tertiary = Color(0xFFFFD166), onTertiary = Color(0xFF3A2800),
+    tertiaryContainer = Color(0xFF4A3A0E), onTertiaryContainer = Color(0xFFFFE9A8),
+    background = Color(0xFF14100E), onBackground = Color(0xFFF4EBE3),
+    surface = Color(0xFF14100E), onSurface = Color(0xFFF4EBE3),
+    surfaceVariant = Color(0xFF3A302A), onSurfaceVariant = Color(0xFFC9B8A8),
+    surfaceContainer = Color(0xFF1E1815), surfaceContainerHigh = Color(0xFF241D1A),
+    surfaceContainerHighest = Color(0xFF2E2622), surfaceContainerLow = Color(0xFF1A1411),
+    outline = Color(0xFF8A7868)
+)

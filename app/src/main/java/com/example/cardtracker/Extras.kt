@@ -370,6 +370,7 @@ fun SettingsDialog(
     onExport: () -> Unit,
     onRestorePicked: () -> Unit,
     onLockChanged: (Boolean) -> Unit,
+    onThemeChanged: (Boolean) -> Unit = {},
     toast: (String) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -381,6 +382,7 @@ fun SettingsDialog(
         else toast("Notifications are not allowed, reminders stay off")
     }
     FullScreen("Settings", onClose) {
+        AppearanceAndCategories(onThemeChanged)
         Text("Monthly spending budget", style = MaterialTheme.typography.titleMedium)
         Text("Counts purchases made this month, after refunds. Leave empty to turn it off.", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

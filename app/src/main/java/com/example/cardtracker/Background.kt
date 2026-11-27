@@ -36,6 +36,27 @@ object Prefs {
     }
     fun setShopGroups(c: Context, m: Map<String, String>) =
         p(c).edit().putString("shopGroups", org.json.JSONObject(m).toString()).apply()
+    fun dark(c: Context): Boolean = p(c).getBoolean("dark", true)
+    fun setDark(c: Context, v: Boolean) = p(c).edit().putBoolean("dark", v).apply()
+
+    val defaultCategories = listOf("Shopping", "Food", "Bills", "Transport", "Health", "Entertainment", "Other")
+    fun categories(c: Context): List<String> {
+        val j = p(c).getString("categories", null) ?: return defaultCategories
+        return try {
+            val a = org.json.JSONArray(j); (0 until a.length()).map { a.getString(it) }.ifEmpty { defaultCategories }
+        } catch (_: Exception) { defaultCategories }
+    }
+    fun setCategories(c: Context, l: List<String>) =
+        p(c).edit().putString("categories", org.json.JSONArray(l).toString()).apply()
+
+    fun ruleKey(merchant: String) = merchant.trim().lowercase().take(24)
+    fun rules(c: Context): Map<String, String> {
+        val j = p(c).getString("rules", null) ?: return emptyMap()
+        return try { val o = org.json.JSONObject(j); o.keys().asSequence().associateWith { o.getString(it) } } catch (_: Exception) { emptyMap() }
+    }
+    fun setRules(c: Context, m: Map<String, String>) =
+        p(c).edit().putString("rules", org.json.JSONObject(m).toString()).apply()
+    fun categoryFor(c: Context, merchant: String): String = rules(c)[ruleKey(merchant)] ?: "Other"
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
 }

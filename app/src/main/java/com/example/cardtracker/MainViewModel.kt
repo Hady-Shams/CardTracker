@@ -23,6 +23,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val purchases: StateFlow<List<Purchase>> = db.purchaseDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val expenses: StateFlow<List<Expense>> = db.expenseDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val trash: StateFlow<List<Purchase>> = db.purchaseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -48,8 +51,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.cardDao().delete(card)
     }
 
-    fun savePurchase(p: Purchase) = viewModelScope.launch {
+    fun savePurchase(p0: Purchase) = viewModelScope.launch {
+        val p = p0.copy(category = p0.category?.takeIf { it.isNotBlank() } ?: Prefs.categoryFor(getApplication(), p0.description))
         if (p.id == 0) db.purchaseDao().insert(p) else db.purchaseDao().update(p)
+        learn(p.description, p.category)
+    }
+
+    fun saveExpense(e0: Expense) = viewModelScope.launch {
+        val e = e0.copy(category = e0.category.ifBlank { Prefs.categoryFor(getApplication(), e0.merchant) })
+        if (e.id == 0) db.expenseDao().insert(e) else db.expenseDao().update(e)
+        learn(e.merchant, e.category)
+    }
+
+    fun deleteExpense(e: Expense) = viewModelScope.launch { db.expenseDao().delete(e) }
+    fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().insert(e) }
+
+    /** Remembers merchant -> category and applies it to older items of that merchant that have no category yet. */
+    private suspend fun learn(merchant: String, category: String?) {
+        val key = Prefs.ruleKey(merchant)
+        if (key.isEmpty() || category.isNullOrBlank()) return
+        val ctx = getApplication<Application>()
+        val rules = Prefs.rules(ctx).toMutableMap()
+        if (category == "Other") rules.remove(key) else rules[key] = category
+        Prefs.setRules(ctx, rules)
+        if (category == "Other") return
+        val blank = { c: String? -> c.isNullOrBlank() || c == "Other" }
+        val ps = db.purchaseDao().everything().filter { Prefs.ruleKey(it.description) == key && blank(it.category) }
+        if (ps.isNotEmpty()) db.purchaseDao().updateAll(ps.map { it.copy(category = category) })
+        val es = db.expenseDao().all().filter { Prefs.ruleKey(it.merchant) == key && blank(it.category) }
+        if (es.isNotEmpty()) db.expenseDao().updateAll(es.map { it.copy(category = category) })
+    }
+
+    /** Sets the owed amount of a card by hand; null goes back to the calculated amount. */
+    fun setOwed(card: Card, value: Double?) = viewModelScope.launch {
+        db.cardDao().update(card.copy(owedOverride = value))
     }
 
     /** Moves a purchase to the Trash (it can be restored). */
@@ -85,7 +120,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Marks one installment as paid for every purchase in [items]. */
     fun payStatement(card: Card, items: List<Purchase>) = viewModelScope.launch {
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })
-        if (card.dueOverride != null) db.cardDao().update(card.copy(dueOverride = null))
+        if (card.dueOverride != null || card.owedOverride != null) db.cardDao().update(card.copy(dueOverride = null, owedOverride = null))
     }
 
     // ----- SMS import -----
@@ -153,7 +188,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -164,19 +199,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun restoreFrom(uri: Uri) = viewModelScope.launch {
         try {
-            val (cs, ps) = withContext(Dispatchers.IO) {
+            val data = withContext(Dispatchers.IO) {
                 val text = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
                 Backup.parse(text)
             }
             withContext(Dispatchers.IO) {
                 db.withTransaction {
+                    db.expenseDao().deleteAll()
                     db.purchaseDao().deleteAll()
                     db.cardDao().deleteAll()
-                    cs.forEach { db.cardDao().insert(it) }
-                    ps.forEach { db.purchaseDao().insert(it) }
+                    data.cards.forEach { db.cardDao().insert(it) }
+                    data.purchases.forEach { db.purchaseDao().insert(it) }
+                    data.expenses.forEach { db.expenseDao().insert(it) }
                 }
             }
-            message.value = "Restored ${cs.size} cards and ${ps.size} purchases"
+            message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses"
         } catch (e: Exception) {
             message.value = "Restore failed, nothing changed: ${e.message}"
         }

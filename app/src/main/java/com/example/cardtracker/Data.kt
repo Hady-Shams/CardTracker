@@ -31,7 +31,8 @@ data class Card(
     val lastPayDay: Int,      // last day to pay (26 or 1)
     val creditLimit: Double,
     val dueOverride: String? = null,  // yyyy-MM-dd, replaces the next due date until marked paid
-    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0   // position on the main screen
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,   // position on the main screen
+    val owedOverride: Double? = null   // owed amount typed by hand; null = calculated from purchases
 )
 
 val Card.label: String
@@ -62,7 +63,8 @@ data class Purchase(
     val deletedAt: Long? = null,         // set when moved to Trash
     @ColumnInfo(defaultValue = "0") val refunded: Double = 0.0,  // total refunded so far (full or partial)
     @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
-    @ColumnInfo(defaultValue = "0") val manualOrder: Int = 0       // order among purchases of the same date
+    @ColumnInfo(defaultValue = "0") val manualOrder: Int = 0,      // order among purchases of the same date
+    val category: String? = null                                   // null/blank = automatic
 )
 
 // ---------- DAOs ----------
@@ -140,6 +142,51 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
+@Entity(tableName = "expenses", indices = [Index(value = ["smsKey"], unique = true)])
+data class Expense(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val amount: Double,
+    val date: String,              // yyyy-MM-dd
+    val merchant: String = "",
+    val category: String = "",
+    val type: String = "CASH",     // CASH or DEBIT
+    val note: String = "",
+    val smsKey: String? = null
+)
+
+@Dao
+interface ExpenseDao {
+    @Insert suspend fun insert(e: Expense)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertIgnore(e: Expense): Long
+    @Update suspend fun update(e: Expense)
+    @Update suspend fun updateAll(list: List<Expense>)
+    @Delete suspend fun delete(e: Expense)
+
+    @Query("SELECT * FROM expenses ORDER BY date DESC, id DESC")
+    fun observeAll(): Flow<List<Expense>>
+
+    @Query("SELECT * FROM expenses")
+    suspend fun all(): List<Expense>
+
+    @Query("DELETE FROM expenses")
+    suspend fun deleteAll()
+
+    @Query("SELECT * FROM expenses WHERE amount = :amount AND date = :date AND LOWER(merchant) = LOWER(:merchant)")
+    suspend fun similar(amount: Double, date: String, merchant: String): List<Expense>
+}
+
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE purchases ADD COLUMN category TEXT")
+        db.execSQL("ALTER TABLE cards ADD COLUMN owedOverride REAL")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, amount REAL NOT NULL, " +
+                "date TEXT NOT NULL, merchant TEXT NOT NULL, category TEXT NOT NULL, type TEXT NOT NULL, note TEXT NOT NULL, smsKey TEXT)"
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_expenses_smsKey ON expenses (smsKey)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -147,10 +194,11 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class], version = 4, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class], version = 5, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
+    abstract fun expenseDao(): ExpenseDao
 
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
@@ -161,7 +209,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
             }
     }
 }

@@ -28,8 +28,10 @@ class SmsParserTest {
         assertNull(SmsParser.parse("Your OTP is 123456 for transaction of EGP 100"))
     }
 
-    @Test fun debitMessagesAreIgnored() {
-        org.junit.Assert.assertNull(SmsParser.parse("Debit Card ****1234 had a Successful transaction of EGP 100.00 @Shop, 01/01"))
+    @Test fun debitMessagesAreParsedAsDebit() {
+        val r=SmsParser.parse("Debit Card ****1234 had a Successful transaction of EGP 100.00 @Shop, 01/01")
+        org.junit.Assert.assertNotNull(r)
+        org.junit.Assert.assertTrue(r!!.debit)
         org.junit.Assert.assertNotNull(SmsParser.parse("Credit Card ****6264 had a Successful transaction of EGP 519.99 @Shop, 01/01"))
     }
 
@@ -40,5 +42,15 @@ class SmsParserTest {
         org.junit.Assert.assertEquals(3, g.size)
         org.junit.Assert.assertEquals(listOf(true, true, false), g.map { it.entries[0].paid })
         org.junit.Assert.assertEquals(100.0, g[0].entries[0].amount, 0.001)
+    }
+
+    @Test fun owedOverrideRecalculatesAvailable() {
+        val card = Card(id = 1, name = "T", cycleStartDay = 1, lastPayDay = 26, creditLimit = 1000.0, owedOverride = 400.0)
+        val p = Purchase(id = 1, cardId = 1, amount = 300.0, purchaseDate = "2026-01-10", months = 1, paidInstallments = 0, installmentAmount = 300.0)
+        val s = Calculator.summarize(card, listOf(p), java.time.LocalDate.of(2026, 1, 15))
+        org.junit.Assert.assertEquals(400.0, s.remaining, 0.01)
+        org.junit.Assert.assertEquals(600.0, s.available, 0.01)
+        org.junit.Assert.assertTrue(s.owedOverridden)
+        org.junit.Assert.assertEquals(300.0, s.owedDefault, 0.01)
     }
 }

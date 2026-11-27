@@ -11,7 +11,9 @@ data class CardSummary(
     val dueAmount: Double,          // what to pay on dueDate
     val dueItems: List<Purchase>,   // purchases that have an installment due on dueDate
     val overdue: Boolean,
-    val overridden: Boolean = false   // dueDate was changed by hand on the card
+    val overridden: Boolean = false,  // dueDate was changed by hand on the card
+    val owedDefault: Double = 0.0,    // owed calculated from purchases
+    val owedOverridden: Boolean = false
 )
 
 object Calculator {
@@ -89,7 +91,8 @@ object Calculator {
             }
         }
 
-        val remaining = unpaid.sumOf { it.amount }
+        val computed = unpaid.sumOf { it.amount }
+        val remaining = card.owedOverride ?: computed
 
         val dueDate = unpaid.minOfOrNull { it.date }
         val dueNow = unpaid.filter { it.date == dueDate }
@@ -104,7 +107,9 @@ object Calculator {
             dueAmount = dueNow.sumOf { it.amount },
             dueItems = dueNow.map { it.purchase }.distinct(),
             overdue = shownDue != null && shownDue.isBefore(today),
-            overridden = shownDue != dueDate
+            overridden = shownDue != dueDate,
+            owedDefault = computed,
+            owedOverridden = card.owedOverride != null
         )
     }
 
