@@ -27,6 +27,15 @@ object Prefs {
     fun setBudget(c: Context, v: Double) = p(c).edit().putFloat("budget", v.toFloat()).apply()
     fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)
     fun setReminders(c: Context, v: Boolean) = p(c).edit().putBoolean("reminders", v).apply()
+    fun shopGroups(c: Context): Map<String, String> {
+        val j = p(c).getString("shopGroups", null) ?: return emptyMap()
+        return try {
+            val o = org.json.JSONObject(j)
+            o.keys().asSequence().associateWith { o.getString(it) }
+        } catch (_: Exception) { emptyMap() }
+    }
+    fun setShopGroups(c: Context, m: Map<String, String>) =
+        p(c).edit().putString("shopGroups", org.json.JSONObject(m).toString()).apply()
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
 }

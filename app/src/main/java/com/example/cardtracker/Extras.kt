@@ -107,6 +107,8 @@ fun BudgetCard(budget: Double, purchases: List<Purchase>) {
 
 @Composable
 fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    var shopGroups by remember { mutableStateOf(Prefs.shopGroups(ctx)) }
     FullScreen("Stats", onClose) {
         val months = (5 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }
         Text("Spending per month, by card (last 6 months)", style = MaterialTheme.typography.titleMedium)
@@ -144,7 +146,7 @@ fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, onClose: () -> Uni
         Text("Where the money went (last 6 months)", style = MaterialTheme.typography.titleMedium)
         val since = months.first().atDay(1)
         val byShop = purchases.filter { runCatching { !LocalDate.parse(it.purchaseDate).isBefore(since) }.getOrDefault(false) }
-            .groupBy { shopName(it.description) }
+            .groupBy { shopName(it.description, shopGroups) }
             .map { (k, v) -> k to v.sumOf { it.amount - it.refunded } }
             .filter { it.second > 0 }.sortedByDescending { it.second }
         if (byShop.isEmpty()) Text("No data yet")
@@ -171,14 +173,66 @@ fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, onClose: () -> Uni
                 }
             }
         }
+        HorizontalDivider()
+        MergeMerchants(purchases, shopGroups) { shopGroups = it; Prefs.setShopGroups(ctx, it) }
     }
 }
 
-private fun shopName(desc: String): String {
+private fun baseShop(desc: String): String {
     val t = desc.trim()
-    if (t.isEmpty()) return "No description"
+    if (t.isEmpty()) return "No merchant"
     return t.take(24)
 }
+
+private fun shopName(desc: String, groups: Map<String, String>): String {
+    val b = baseShop(desc)
+    return groups[b.lowercase()] ?: b
+}
+
+@Composable
+private fun MergeMerchants(purchases: List<Purchase>, groups: Map<String, String>, onChange: (Map<String, String>) -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    var groupName by remember { mutableStateOf("") }
+    val picked = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    Text("Group merchants in the pie", style = MaterialTheme.typography.titleMedium)
+    Text("Tick the names that are the same shop (for example every Amazon variant), type one name, tap Merge. Saved on the phone.", style = MaterialTheme.typography.bodySmall)
+    val names = purchases.groupBy { baseShop(it.description) }
+        .map { (k, v) -> k to v.sumOf { it.amount - it.refunded } }
+        .sortedByDescending { it.second }
+    val shown = names.filter { filter.isBlank() || it.first.contains(filter.trim(), true) }
+    OutlinedTextField(filter, { filter = it }, label = { Text("Filter names (e.g. amazon)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { shown.forEach { if (it.first.lowercase() !in picked) picked.add(it.first.lowercase()) } }) { Text("Tick all shown") }
+        TextButton(onClick = { picked.clear() }) { Text("Clear") }
+    }
+    shown.take(40).forEach { (n, t) ->
+        val key = n.lowercase()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(key in picked, { if (it) picked.add(key) else picked.remove(key) })
+            Column(Modifier.weight(1f)) {
+                Text(n)
+                groups[key]?.let { Text("now in: $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+            }
+            Text(money(t))
+        }
+    }
+    OutlinedTextField(groupName, { groupName = it }, label = { Text("Group name") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Button(
+        enabled = picked.isNotEmpty() && groupName.isNotBlank(),
+        onClick = {
+            val m = groups.toMutableMap()
+            picked.forEach { m[it] = groupName.trim() }
+            onChange(m); picked.clear(); groupName = ""
+        }
+    ) { Text("Merge ticked (${picked.size})") }
+    if (groups.isNotEmpty()) {
+        OutlinedButton(onClick = {
+            val m = groups.toMutableMap(); picked.forEach { m.remove(it) }; onChange(m); picked.clear()
+        }, enabled = picked.isNotEmpty()) { Text("Ungroup ticked") }
+    }
+}
+
+
 
 // ---------- Calendar ----------
 

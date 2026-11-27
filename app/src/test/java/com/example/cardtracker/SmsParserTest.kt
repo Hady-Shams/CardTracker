@@ -32,4 +32,13 @@ class SmsParserTest {
         org.junit.Assert.assertNull(SmsParser.parse("Debit Card ****1234 had a Successful transaction of EGP 100.00 @Shop, 01/01"))
         org.junit.Assert.assertNotNull(SmsParser.parse("Credit Card ****6264 had a Successful transaction of EGP 519.99 @Shop, 01/01"))
     }
+
+    @Test fun installmentsStayVisibleInEveryMonth() {
+        val card = Card(id = 1, name = "T", cycleStartDay = 1, lastPayDay = 26, creditLimit = 1000.0)
+        val p = Purchase(id = 1, cardId = 1, amount = 300.0, purchaseDate = "2026-01-10", months = 3, paidInstallments = 2, installmentAmount = 100.0)
+        val g = Calculator.groupPurchases(card, listOf(p))
+        org.junit.Assert.assertEquals(3, g.size)
+        org.junit.Assert.assertEquals(listOf(true, true, false), g.map { it.entries[0].paid })
+        org.junit.Assert.assertEquals(100.0, g[0].entries[0].amount, 0.001)
+    }
 }

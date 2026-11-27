@@ -78,6 +78,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.alpha
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -565,14 +567,16 @@ fun CardItem(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalButton(onClick = onAddPurchase) { Text("+ Purchase") }
                 if (s.dueItems.isNotEmpty()) {
-                    OutlinedButton(onClick = onPay) { Text("Mark paid") }
+                    FilledTonalButton(onClick = onPay) { Text("Mark paid") }
                 }
                 if (purchases.any { it.paidInstallments > 0 }) {
-                    TextButton(onClick = onUnpay) { Text("Mark unpaid") }
+                    OutlinedButton(onClick = onUnpay) { Text("Mark unpaid") }
                 }
-                TextButton(onClick = onToggle) { Text(if (expanded) "Hide" else "Purchases (${purchases.size})") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                OutlinedButton(onClick = onAddPurchase) { Text("+ Purchase") }
+                TextButton(onClick = onToggle) { Text(if (expanded) "Hide purchases" else "Purchases (${purchases.size})") }
             }
 
             if (expanded) {
@@ -583,8 +587,9 @@ fun CardItem(
                     TextButton(onClick = { groups.forEach { toggled[it.key] = true } }) { Text("Expand all") }
                     TextButton(onClick = { groups.forEach { toggled[it.key] = false } }) { Text("Collapse all") }
                 }
-                groups.forEachIndexed { gi, g ->
-                    val open = toggled[g.key] ?: (gi == 0 && g.key != "paid")
+                val firstOpen = groups.firstOrNull { !it.allPaid }?.key
+                groups.forEach { g ->
+                    val open = toggled[g.key] ?: (g.key == firstOpen)
                     Row(
                         Modifier.fillMaxWidth().clickable { toggled[g.key] = !open }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -592,18 +597,19 @@ fun CardItem(
                         Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
                         Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     }
-                    if (open) g.items.forEach { p ->
-                        val sameDay = g.items.filter { it.purchaseDate == p.purchaseDate }
+                    if (open) g.entries.forEach { e ->
+                        val p = e.p
+                        val sameDay = g.entries.filter { it.p.purchaseDate == p.purchaseDate }
                         fun move(delta: Int) {
-                            val idx = sameDay.indexOfFirst { it.id == p.id }
+                            val idx = sameDay.indexOfFirst { it.p.id == p.id }
                             val to = idx + delta
                             if (to !in sameDay.indices) return
-                            val order = sameDay.toMutableList()
+                            val order = sameDay.map { it.p }.toMutableList()
                             order.add(to, order.removeAt(idx))
                             onSavePurchases(order.mapIndexed { n, q -> q.copy(manualOrder = n) })
                         }
-                        key(p.id) {
-                            PurchaseRow(p, onEditPurchase, onTrashPurchase,
+                        key(p.id, e.k) {
+                            PurchaseRow(e, onEditPurchase, onTrashPurchase,
                                 onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
                                 canMove = sameDay.size > 1, onUp = { move(-1) }, onDown = { move(1) })
                         }
@@ -647,17 +653,19 @@ fun CardItem(
 
 @Composable
 fun PurchaseRow(
-    p: Purchase, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
+    e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
     onFlag: () -> Unit, canMove: Boolean, onUp: () -> Unit, onDown: () -> Unit
 ) {
+    val p = e.p
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
+    val flagBar = MaterialTheme.colorScheme.error
     HorizontalDivider()
     Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
         if (off != 0f) {
             Row(
                 Modifier.matchParentSize().background(
-                    if (off < 0) MaterialTheme.colorScheme.errorContainer else androidx.compose.ui.graphics.Color(0xFFFFCDD2)
+                    if (off < 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer
                 ).padding(horizontal = 16.dp),
                 horizontalArrangement = if (off < 0) Arrangement.End else Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
@@ -665,12 +673,13 @@ fun PurchaseRow(
                 val ready = kotlin.math.abs(off) > w * 0.55f
                 Text(
                     (if (off < 0) "Move to Trash" else if (p.flagged) "Remove mark" else "Mark") + if (ready) "  - release" else "  - keep dragging",
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    color = if (off < 0) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
                 )
             }
         }
         Row(
             Modifier.fillMaxWidth()
+                .alpha(if (e.paid) 0.6f else 1f)
                 .offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }
                 .pointerInput(p.id, p.flagged) {
                     detectHorizontalDragGestures(
@@ -682,24 +691,25 @@ fun PurchaseRow(
                         onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
                     )
                 }
-                .background(if (p.flagged) androidx.compose.ui.graphics.Color(0xFFFFCDD2) else MaterialTheme.colorScheme.surfaceContainerHighest)
+                .background(if (p.flagged) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHighest)
+                .then(if (p.flagged) Modifier.drawBehind { drawRect(flagBar, size = androidx.compose.ui.geometry.Size(5.dp.toPx(), size.height)) } else Modifier)
                 .clickable { onEdit(p) }.padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold,
-                    color = if (p.flagged) androidx.compose.ui.graphics.Color(0xFF7F0000) else MaterialTheme.colorScheme.onSurface
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
+                    if (p.refunded >= p.amount && p.amount > 0) Text("  REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    else if (p.refunded > 0) Text("  PARTLY REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
                 Text(
                     buildString {
                         append(p.purchaseDate)
                         if (p.settlementDate != null) append(" \u2022 settles ${p.settlementDate}")
-                        if (p.months > 1) {
-                            append(" \u2022 ${p.paidInstallments}/${p.months} paid")
-                            append(" \u2022 ${money(Calculator.installmentOf(p))}/month")
-                        }
+                        if (p.months > 1) append(" \u2022 installment ${e.k + 1}/${p.months}")
+                        append(if (e.paid) " \u2022 PAID" else " \u2022 unpaid")
+                        if (p.months > 1) append(" \u2022 total ${money(p.amount - p.refunded)}")
                         if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
                         if (p.smsKey != null) append(" \u2022 SMS")
                     },
@@ -714,7 +724,14 @@ fun PurchaseRow(
                 Text("\u25B2", Modifier.clickable { onUp() }.padding(horizontal = 10.dp, vertical = 2.dp))
                 Text("\u25BC", Modifier.clickable { onDown() }.padding(horizontal = 10.dp, vertical = 2.dp))
             }
-            Text(money(p.amount), fontWeight = FontWeight.SemiBold)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(money(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold)
+                if (p.refunded > 0 && p.months <= 1) Text(
+                    "was ${money(p.amount)}", style = MaterialTheme.typography.labelSmall,
+                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
