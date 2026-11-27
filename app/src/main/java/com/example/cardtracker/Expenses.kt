@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +52,7 @@ import java.time.LocalDate
 import java.time.YearMonth
 
 val CAT_COLORS = listOf(Color(0xFFF26B3A), Color(0xFF5B6CFF), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFFB39DDB), Color(0xFFE91E63), Color(0xFF26A69A), Color(0xFF8D6E63))
+val FLAG_RED = Color(0xFFE53935)
 val C_CREDIT = Color(0xFF5B6CFF)
 val C_DEBIT = Color(0xFFF7B731)
 val C_CASH = Color(0xFF4CC9A0)
@@ -79,7 +82,11 @@ fun ExpensesPage(
     onAdd: (String) -> Unit,
     onEditExpense: (Expense) -> Unit,
     onEditPurchase: (Card, Purchase) -> Unit,
-    onOpenCredit: () -> Unit
+    onOpenCredit: () -> Unit,
+    trashCount: Int = 0,
+    markedCount: Int = 0,
+    onOpenTrash: () -> Unit = {},
+    onOpenMarked: () -> Unit = {}
 ) {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
@@ -109,6 +116,13 @@ fun ExpensesPage(
                 Text("${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${ym.year}", style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = { ym = ym.plusMonths(1) }) { Text(">") }
             }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onOpenMarked, modifier = Modifier.weight(1f)) {
+                Box(Modifier.size(10.dp).background(FLAG_RED, RoundedCornerShape(5.dp)))
+                Text("  Marked" + if (markedCount > 0) " ($markedCount)" else "")
+            }
+            OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f)) { Text("Trash" + if (trashCount > 0) " ($trashCount)" else "") }
         }
         // total tile
         Column(
@@ -147,11 +161,18 @@ fun ExpensesPage(
                     }
                 }
                 val sum = cat.take(6).sumOf { it.second }
-                Canvas(Modifier.size(110.dp).padding(6.dp)) {
+                androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
+                Canvas(Modifier.size(104.dp)) {
                     var a = -90f
+                    val sw0 = 16.dp.toPx()
+                    val inset = sw0 / 2f
                     cat.take(6).forEachIndexed { i, (_, v) ->
                         val sw = if (sum > 0) (v / sum * 360).toFloat() else 0f
-                        drawArc(CAT_COLORS[i % CAT_COLORS.size], a + 1, (sw - 2).coerceAtLeast(0.5f), false, style = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Butt))
+                        drawArc(
+                            CAT_COLORS[i % CAT_COLORS.size], a + 1, (sw - 2).coerceAtLeast(0.5f), false,
+                            topLeft = Offset(inset, inset), size = Size(size.width - sw0, size.height - sw0),
+                            style = Stroke(width = sw0, cap = StrokeCap.Butt)
+                        )
                         a += sw
                     }
                 }
@@ -204,23 +225,74 @@ fun ExpensesPage(
             if (filter != "ALL") TextButton(onClick = { filter = "ALL" }) { Text("Show all") }
         }
         if (shown.isEmpty()) Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        shown.take(60).forEach { tx ->
-            val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
-            Row(
-                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(18.dp))
-                    .clickable {
-                        if (tx.expense != null) onEditExpense(tx.expense)
-                        else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
-                    }.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
-                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                    Text(tx.title, fontWeight = FontWeight.SemiBold)
-                    Text("${tx.date} | ${tx.type.lowercase().replaceFirstChar { it.uppercase() }}" + if (tx.category.isNotBlank()) " | ${tx.category}" else "",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // daily bars for the month (shown list)
+        val daysInMonth = ym.lengthOfMonth()
+        val perDay = DoubleArray(daysInMonth + 1)
+        shown.forEach { t -> runCatching { LocalDate.parse(t.date).dayOfMonth }.getOrNull()?.let { perDay[it] += t.amount } }
+        val maxDay = perDay.max()
+        if (maxDay > 0) {
+            M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text("Daily spending", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    val barCol = MaterialTheme.colorScheme.primary
+                    Canvas(Modifier.fillMaxWidth().height(56.dp).padding(top = 8.dp)) {
+                        val slot = size.width / daysInMonth
+                        for (d in 1..daysInMonth) {
+                            val h = (perDay[d] / maxDay * size.height).toFloat()
+                            if (h > 0f) drawRect(barCol, Offset((d - 1) * slot + slot * 0.15f, size.height - h), Size(slot * 0.7f, h))
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("$daysInMonth", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Text(money(tx.amount), fontWeight = FontWeight.Bold)
+            }
+        }
+        // timeline grouped by day
+        val days = shown.groupBy { it.date }.toSortedMap(compareByDescending { it })
+        val lineCol = MaterialTheme.colorScheme.outlineVariant
+        days.entries.forEach { (date, txs) ->
+            val label = runCatching {
+                val d = LocalDate.parse(date)
+                "${d.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${d.dayOfMonth} ${d.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }}"
+            }.getOrDefault(date)
+            Row(Modifier.fillMaxWidth().height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+                Box(Modifier.width(22.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                    Box(Modifier.fillMaxHeight().width(2.dp).background(lineCol))
+                    Box(Modifier.padding(top = 4.dp).size(12.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)))
+                }
+                Column(Modifier.weight(1f).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+                        Text(money(txs.sumOf { it.amount }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    txs.forEach { tx ->
+                        val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
+                        val flagged = tx.purchase?.flagged == true
+                        Row(
+                            Modifier.fillMaxWidth().background(if (flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
+                                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                                .clickable {
+                                    if (tx.expense != null) onEditExpense(tx.expense)
+                                    else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
+                                }.padding(vertical = 10.dp, horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (flagged) {
+                                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                            }
+                            Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(tx.title, fontWeight = FontWeight.SemiBold)
+                                Text(tx.type.lowercase().replaceFirstChar { it.uppercase() } + if (tx.category.isNotBlank()) " | ${tx.category}" else "",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text(money(tx.amount), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
             }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
@@ -333,4 +405,37 @@ fun AppearanceAndCategories(onThemeChanged: (Boolean) -> Unit) {
         }
     }
     HorizontalDivider()
+}
+
+@Composable
+fun MarkedDialog(marked: List<Purchase>, cards: List<Card>, onOpen: (Card, Purchase) -> Unit, onUnmark: (Purchase) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Marked items (${marked.size})") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (marked.isEmpty()) Text("Nothing marked. Swipe a purchase to the right to mark it.")
+                marked.sortedByDescending { it.purchaseDate }.forEach { p ->
+                    val card = cards.firstOrNull { it.id == p.cardId }
+                    Row(
+                        Modifier.fillMaxWidth().background(FLAG_RED.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
+                            .clickable { if (card != null) onOpen(card, p) }.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                            Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
+                            Text("${p.purchaseDate} | ${card?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(money(p.amount - p.refunded), fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { onUnmark(p) }) { Text("Unmark", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
 }

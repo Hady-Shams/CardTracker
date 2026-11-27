@@ -151,7 +151,8 @@ data class Expense(
     val category: String = "",
     val type: String = "CASH",     // CASH or DEBIT
     val note: String = "",
-    val smsKey: String? = null
+    val smsKey: String? = null,
+    val deletedAt: Long? = null     // set when moved to Trash
 )
 
 @Dao
@@ -162,8 +163,14 @@ interface ExpenseDao {
     @Update suspend fun updateAll(list: List<Expense>)
     @Delete suspend fun delete(e: Expense)
 
-    @Query("SELECT * FROM expenses ORDER BY date DESC, id DESC")
+    @Query("SELECT * FROM expenses WHERE deletedAt IS NULL ORDER BY date DESC, id DESC")
     fun observeAll(): Flow<List<Expense>>
+
+    @Query("SELECT * FROM expenses WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC")
+    fun observeTrash(): Flow<List<Expense>>
+
+    @Query("DELETE FROM expenses WHERE deletedAt IS NOT NULL")
+    suspend fun emptyTrash()
 
     @Query("SELECT * FROM expenses")
     suspend fun all(): List<Expense>
@@ -187,6 +194,12 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE expenses ADD COLUMN deletedAt INTEGER")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -194,7 +207,7 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class], version = 5, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class], version = 6, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
@@ -209,7 +222,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { INSTANCE = it }
             }
     }
 }

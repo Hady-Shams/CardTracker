@@ -216,9 +216,12 @@ fun PickMessagesDialog(
 @Composable
 fun TrashDialog(
     trash: List<Purchase>,
+    expenseTrash: List<Expense>,
     cards: List<Card>,
     onRestore: (Purchase) -> Unit,
     onDeleteForever: (Purchase) -> Unit,
+    onRestoreExpense: (Expense) -> Unit,
+    onDeleteExpenseForever: (Expense) -> Unit,
     onEmpty: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -227,7 +230,7 @@ fun TrashDialog(
         title = { Text("Trash") },
         text = {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (trash.isEmpty()) item { Text("Trash is empty. Swipe a purchase left or right to move it here.") }
+                if (trash.isEmpty() && expenseTrash.isEmpty()) item { Text("Trash is empty. Swipe a purchase left, or delete an expense, to move it here.") }
                 items(trash, key = { it.id }) { p ->
                     Column {
                         val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
@@ -246,9 +249,26 @@ fun TrashDialog(
                         HorizontalDivider()
                     }
                 }
+                items(expenseTrash, key = { "e" + it.id }) { e ->
+                    Column {
+                        Text(e.merchant.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${money(e.amount)} \u2022 ${e.date} \u2022 ${e.type.lowercase().replaceFirstChar { it.uppercase() }} expense",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row {
+                            TextButton(onClick = { onRestoreExpense(e) }) { Text("Restore") }
+                            TextButton(onClick = { onDeleteExpenseForever(e) }) {
+                                Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = { if (trash.isNotEmpty()) TextButton(onClick = onEmpty) { Text("Empty trash") } }
+        dismissButton = { if (trash.isNotEmpty() || expenseTrash.isNotEmpty()) TextButton(onClick = onEmpty) { Text("Empty trash") } }
     )
 }

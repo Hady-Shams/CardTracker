@@ -14,6 +14,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -151,6 +155,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val purchases by vm.purchases.collectAsState()
     val trash by vm.trash.collectAsState()
     val expenses by vm.expenses.collectAsState()
+    val expenseTrash by vm.expenseTrash.collectAsState()
+    val flaggedList = purchases.filter { it.flagged }
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
@@ -181,6 +187,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var expandedId by remember { mutableStateOf<Int?>(null) }
     var dueTarget by remember { mutableStateOf<Card?>(null) }
     var showTrash by remember { mutableStateOf(false) }
+    var showMarked by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var showCal by remember { mutableStateOf(false) }
     var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
@@ -227,7 +234,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
                     TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar") }
-                    TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.isNotEmpty()) " (${trash.size})" else "") }
+                    TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }
                 }
             )
         },
@@ -247,7 +254,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onAdd = { expenseTarget = null to it },
                         onEditExpense = { expenseTarget = it to it.type },
                         onEditPurchase = { c, p -> purchaseTarget = c to p },
-                        onOpenCredit = { tab = 1 }
+                        onOpenCredit = { tab = 1 },
+                        trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size,
+                        onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, purchases) {}
@@ -297,6 +306,12 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 }
             }
             item(key = "totals") { Totals(summaries) }
+            if (flaggedList.isNotEmpty()) item(key = "marked") {
+                OutlinedButton(onClick = { showMarked = true }, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.size(10.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(5.dp)))
+                    Text("  Marked items (${flaggedList.size})")
+                }
+            }
             if (cards.isEmpty()) {
                 item(key = "empty") {
                     Text(
@@ -450,10 +465,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onSave = { vm.saveExpense(it); expenseTarget = null },
             onDelete = if (e != null) {
                 {
-                    vm.deleteExpense(e); expenseTarget = null
+                    vm.trashExpense(e); expenseTarget = null
                     scope.launch {
                         val r = kotlinx.coroutines.withTimeoutOrNull(4000L) {
-                            snackbar.showSnackbar("Expense deleted", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                            snackbar.showSnackbar("Expense moved to Trash", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
                         }
                         if (r == SnackbarResult.ActionPerformed) vm.restoreExpense(e)
                     }
@@ -464,12 +479,23 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     owedTarget?.let { s ->
         OwedDialog(s.card, s.remaining, s.owedDefault, s.owedOverridden, onSave = { vm.setOwed(s.card, it); owedTarget = null }, onDismiss = { owedTarget = null })
     }
+    if (showMarked) {
+        MarkedDialog(
+            marked = flaggedList, cards = cards,
+            onOpen = { c, pp -> showMarked = false; purchaseTarget = c to pp },
+            onUnmark = { vm.savePurchases(listOf(it.copy(flagged = false))) },
+            onDismiss = { showMarked = false }
+        )
+    }
     if (showTrash) {
         TrashDialog(
             trash = trash,
+            expenseTrash = expenseTrash,
             cards = cards,
             onRestore = { vm.restorePurchase(it) },
             onDeleteForever = { vm.deleteForever(it) },
+            onRestoreExpense = { vm.restoreExpense(it) },
+            onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
             onEmpty = { vm.emptyTrash() },
             onDismiss = { showTrash = false }
         )
@@ -696,7 +722,6 @@ fun PurchaseRow(
     val p = e.p
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
-    val flagBar = MaterialTheme.colorScheme.error
     HorizontalDivider()
     Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
         if (off != 0f) {
@@ -728,12 +753,16 @@ fun PurchaseRow(
                         onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
                     )
                 }
-                .background(if (p.flagged) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHighest)
-                .then(if (p.flagged) Modifier.drawBehind { drawRect(flagBar, size = androidx.compose.ui.geometry.Size(5.dp.toPx(), size.height)) } else Modifier)
+                .background(if (p.flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHighest)
+                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                 .clickable { onEdit(p) }.padding(vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (p.flagged) {
+                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)))
+                androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
+            } else androidx.compose.foundation.layout.Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)

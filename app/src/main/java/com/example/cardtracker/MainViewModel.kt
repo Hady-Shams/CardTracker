@@ -26,6 +26,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val expenses: StateFlow<List<Expense>> = db.expenseDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val expenseTrash: StateFlow<List<Expense>> = db.expenseDao().observeTrash()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val trash: StateFlow<List<Purchase>> = db.purchaseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -63,8 +66,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         learn(e.merchant, e.category)
     }
 
-    fun deleteExpense(e: Expense) = viewModelScope.launch { db.expenseDao().delete(e) }
-    fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().insert(e) }
+    /** Moves an expense to the Trash (it can be restored). */
+    fun trashExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = System.currentTimeMillis())) }
+    fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = null)) }
+    fun deleteExpenseForever(e: Expense) = viewModelScope.launch { db.expenseDao().delete(e) }
 
     /** Remembers merchant -> category and applies it to older items of that merchant that have no category yet. */
     private suspend fun learn(merchant: String, category: String?) {
@@ -98,7 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteForever(p: Purchase) = viewModelScope.launch { db.purchaseDao().delete(p) }
 
-    fun emptyTrash() = viewModelScope.launch { db.purchaseDao().emptyTrash() }
+    fun emptyTrash() = viewModelScope.launch { db.purchaseDao().emptyTrash(); db.expenseDao().emptyTrash() }
 
     fun savePurchases(list: List<Purchase>) = viewModelScope.launch { db.purchaseDao().updateAll(list) }
 

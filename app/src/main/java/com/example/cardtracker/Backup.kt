@@ -35,7 +35,7 @@ object Backup {
         expenses.forEach { e ->
             ea.put(JSONObject().apply {
                 put("id", e.id); put("amount", e.amount); put("date", e.date); put("merchant", e.merchant)
-                put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL)
+                put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL); put("deletedAt", e.deletedAt ?: JSONObject.NULL)
             })
         }
         root.put("cards", ca); root.put("purchases", pa); root.put("expenses", ea)
@@ -79,7 +79,8 @@ object Backup {
             Expense(
                 id = o.getInt("id"), amount = o.getDouble("amount"), date = o.getString("date"),
                 merchant = o.optString("merchant", ""), category = o.optString("category", ""),
-                type = o.optString("type", "CASH"), note = o.optString("note", ""), smsKey = o.str("smsKey")
+                type = o.optString("type", "CASH"), note = o.optString("note", ""), smsKey = o.str("smsKey"),
+                deletedAt = if (o.isNull("deletedAt") || !o.has("deletedAt")) null else o.getLong("deletedAt")
             )
         }
         return Data(cards, ps, ex)
