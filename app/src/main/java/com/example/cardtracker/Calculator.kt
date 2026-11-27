@@ -109,7 +109,7 @@ object Calculator {
     }
 
     data class MonthRow(val date: LocalDate, val amount: Double, val paid: Boolean)
-    data class Group(val title: String, val items: List<Purchase>)
+    data class Group(val key: String, val title: String, val items: List<Purchase>)
 
     /** Debt per pay date. Unpaid by default; paid history optional. */
     fun monthly(card: Card, purchases: List<Purchase>, includePaid: Boolean): List<MonthRow> {
@@ -139,11 +139,11 @@ object Calculator {
         val groups = mutableListOf<Group>()
         withDate.filter { it.second != null }.groupBy { it.second!! }.toSortedMap().forEach { (d, list) ->
             val total = list.sumOf { (p, _) -> unpaidAmounts(p).firstOrNull { it > 0.000001 } ?: 0.0 }
-            val items = list.map { it.first }.sortedWith(compareBy({ effectiveDate(it) }, { it.id }))
-            groups.add(Group("Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", " + String.format(java.util.Locale.US, "%,.2f", total), items))
+            val items = list.map { it.first }.sortedWith(compareBy({ it.purchaseDate }, { it.manualOrder }, { it.id }))
+            groups.add(Group(d.toString(), "Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", " + String.format(java.util.Locale.US, "%,.2f", total), items))
         }
         val done = withDate.filter { it.second == null }.map { it.first }.sortedWith(compareByDescending<Purchase> { effectiveDate(it) })
-        if (done.isNotEmpty()) groups.add(Group("Fully paid (${done.size})", done))
+        if (done.isNotEmpty()) groups.add(Group("paid", "Fully paid (${done.size})", done))
         return groups
     }
 }

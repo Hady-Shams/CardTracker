@@ -60,7 +60,9 @@ data class Purchase(
     val smsKey: String? = null,          // set when imported from an SMS (used for dedupe)
     val installmentAmount: Double? = null, // monthly installment; null = amount / months
     val deletedAt: Long? = null,         // set when moved to Trash
-    @ColumnInfo(defaultValue = "0") val refunded: Double = 0.0  // total refunded so far (full or partial)
+    @ColumnInfo(defaultValue = "0") val refunded: Double = 0.0,  // total refunded so far (full or partial)
+    @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
+    @ColumnInfo(defaultValue = "0") val manualOrder: Int = 0       // order among purchases of the same date
 )
 
 // ---------- DAOs ----------
@@ -106,6 +108,10 @@ interface PurchaseDao {
 
     @Query("DELETE FROM purchases")
     suspend fun deleteAll()
+
+    /** Same amount, day and merchant, trashed ones included. */
+    @Query("SELECT * FROM purchases WHERE amount = :amount AND purchaseDate = :date AND LOWER(description) = LOWER(:desc)")
+    suspend fun similar(amount: Double, date: String, desc: String): List<Purchase>
 }
 
 // ---------- Database ----------
@@ -134,7 +140,14 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class], version = 3, exportSchema = false)
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE purchases ADD COLUMN manualOrder INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [Card::class, Purchase::class], version = 4, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
@@ -148,7 +161,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { INSTANCE = it }
             }
     }
 }

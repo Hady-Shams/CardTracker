@@ -65,6 +65,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun emptyTrash() = viewModelScope.launch { db.purchaseDao().emptyTrash() }
 
+    fun savePurchases(list: List<Purchase>) = viewModelScope.launch { db.purchaseDao().updateAll(list) }
+
+    /** Puts back what Mark paid changed. */
+    fun undoPay(card: Card, items: List<Purchase>) = viewModelScope.launch {
+        db.purchaseDao().updateAll(items)
+        db.cardDao().update(card)
+    }
+
+    /** Reverts the most recently paid pay date of a card (Mark unpaid). */
+    fun unpayLast(card: Card, purchases: List<Purchase>) = viewModelScope.launch {
+        val paid = purchases.filter { it.cardId == card.id && it.paidInstallments > 0 }
+        val latest = paid.maxOfOrNull { Calculator.installmentPayDate(card, it, it.paidInstallments - 1) } ?: return@launch
+        val back = paid.filter { Calculator.installmentPayDate(card, it, it.paidInstallments - 1) == latest }
+        db.purchaseDao().updateAll(back.map { it.copy(paidInstallments = it.paidInstallments - 1) })
+        message.value = "Marked unpaid: ${back.size} purchase(s) for $latest"
+    }
+
     /** Marks one installment as paid for every purchase in [items]. */
     fun payStatement(card: Card, items: List<Purchase>) = viewModelScope.launch {
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })

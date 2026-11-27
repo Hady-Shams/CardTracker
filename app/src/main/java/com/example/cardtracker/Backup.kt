@@ -28,7 +28,7 @@ object Backup {
                 put("smsKey", p.smsKey ?: JSONObject.NULL)
                 put("installmentAmount", p.installmentAmount ?: JSONObject.NULL)
                 put("deletedAt", p.deletedAt ?: JSONObject.NULL)
-                put("refunded", p.refunded)
+                put("refunded", p.refunded); put("flagged", p.flagged); put("manualOrder", p.manualOrder)
             })
         }
         root.put("cards", ca); root.put("purchases", pa)
@@ -59,7 +59,8 @@ object Backup {
                 smsKey = o.str("smsKey"),
                 installmentAmount = if (o.isNull("installmentAmount")) null else o.getDouble("installmentAmount"),
                 deletedAt = if (o.isNull("deletedAt")) null else o.getLong("deletedAt"),
-                refunded = o.optDouble("refunded", 0.0)
+                refunded = o.optDouble("refunded", 0.0),
+                flagged = o.optBoolean("flagged", false), manualOrder = o.optInt("manualOrder", 0)
             )
         }
         return cards to ps

@@ -27,4 +27,9 @@ class SmsParserTest {
     @Test fun otpIgnored() {
         assertNull(SmsParser.parse("Your OTP is 123456 for transaction of EGP 100"))
     }
+
+    @Test fun debitMessagesAreIgnored() {
+        org.junit.Assert.assertNull(SmsParser.parse("Debit Card ****1234 had a Successful transaction of EGP 100.00 @Shop, 01/01"))
+        org.junit.Assert.assertNotNull(SmsParser.parse("Credit Card ****6264 had a Successful transaction of EGP 519.99 @Shop, 01/01"))
+    }
 }

@@ -73,6 +73,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -177,11 +182,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
     var expandedId by remember { mutableStateOf<Int?>(null) }
     var dueTarget by remember { mutableStateOf<Card?>(null) }
     var showTrash by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
-    var showStats by remember { mutableStateOf(false) }
-    var showCal by remember { mutableStateOf(false) }
-    var showSearch by remember { mutableStateOf(false) }
-    var showSettings by remember { mutableStateOf(false) }
+    var tab by remember { mutableStateOf(0) }
+    androidx.activity.compose.BackHandler(enabled = tab != 0) { tab = 0 }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -205,34 +207,59 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
     }
 
     Scaffold(
+        bottomBar = {
+            androidx.compose.material3.NavigationBar {
+                listOf("Home" to "\uD83C\uDFE0", "Calendar" to "\uD83D\uDCC5", "Stats" to "\uD83D\uDCCA", "Search" to "\uD83D\uDD0D", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                    NavigationBarItem(
+                        selected = tab == i, onClick = { tab = i },
+                        icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
+                    )
+                }
+            }
+        },
         topBar = {
-            TopAppBar(
+            if (tab == 0) TopAppBar(
                 title = { Text("Card Tracker", fontWeight = FontWeight.SemiBold) },
                 actions = {
                     TextButton(onClick = {
                         if (hasSms) vm.openImport() else permLauncher.launch(SMS_PERMISSIONS)
                     }) { Text("Import SMS") }
                     TextButton(onClick = { showTrash = true }) { Text("Trash" + if (trash.isNotEmpty()) " (${trash.size})" else "") }
-                    Box {
-                        TextButton(onClick = { menuOpen = true }) { Text("More") }
-                        androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                            listOf("Search" to { showSearch = true }, "Calendar" to { showCal = true },
-                                "Stats" to { showStats = true }, "Settings" to { showSettings = true }).forEach { (t, a) ->
-                                androidx.compose.material3.DropdownMenuItem(text = { Text(t) }, onClick = { menuOpen = false; a() })
-                            }
-                        }
-                    }
                 }
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = {
+            if (tab == 0) ExtendedFloatingActionButton(onClick = {
                 editingCard = null
                 showCardDialog = true
             }) { Text("+ Add card") }
         }
     ) { pad ->
+        if (tab != 0) {
+            Box(Modifier.fillMaxSize().padding(pad)) {
+                when (tab) {
+                    1 -> CalendarDialog(cards, purchases) {}
+                    2 -> StatsDialog(cards, purchases) {}
+                    3 -> SearchDialog(cards, purchases, onOpen = { c, p -> purchaseTarget = c to p }, onClose = {})
+                    else -> SettingsDialog(
+                        onClose = {},
+                        onBudgetSaved = { budget = Prefs.budget(ctx) },
+                        onExport = {
+                            MainActivity.suppress = true
+                            exportLauncher.launch("CardTracker-backup-${LocalDate.now()}.json")
+                        },
+                        onRestorePicked = {
+                            MainActivity.suppress = true
+                            restoreLauncher.launch(arrayOf("*/*"))
+                        },
+                        onLockChanged = onLockChanged,
+                        toast = { vm.message.value = it }
+                    )
+                }
+            }
+            return@Scaffold
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize().padding(pad).pointerInput(Unit) {
@@ -327,7 +354,19 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
                         }
                     },
                     onEditCard = { editingCard = s.card; showCardDialog = true },
-                    onPay = { vm.payStatement(s.card, s.dueItems) },
+                    onPay = {
+                        val items = s.dueItems
+                        val card0 = s.card
+                        vm.payStatement(card0, items)
+                        scope.launch {
+                            val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                snackbar.showSnackbar("Marked paid", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                            }
+                            if (r == SnackbarResult.ActionPerformed) vm.undoPay(card0, items)
+                        }
+                    },
+                    onUnpay = { vm.unpayLast(s.card, purchases) },
+                    onSavePurchases = { vm.savePurchases(it) },
                     onEditDue = { dueTarget = s.card }
                 )
             }
@@ -383,23 +422,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}) 
             onSave = { vm.saveCard(it); dueTarget = null }
         )
     }
-    if (showStats) StatsDialog(cards, purchases) { showStats = false }
-    if (showCal) CalendarDialog(cards, purchases) { showCal = false }
-    if (showSearch) SearchDialog(cards, purchases, onOpen = { c, p -> purchaseTarget = c to p }, onClose = { showSearch = false })
-    if (showSettings) SettingsDialog(
-        onClose = { showSettings = false },
-        onBudgetSaved = { budget = Prefs.budget(ctx) },
-        onExport = {
-            MainActivity.suppress = true
-            exportLauncher.launch("CardTracker-backup-${LocalDate.now()}.json")
-        },
-        onRestorePicked = {
-            MainActivity.suppress = true
-            restoreLauncher.launch(arrayOf("*/*"))
-        },
-        onLockChanged = onLockChanged,
-        toast = { vm.message.value = it }
-    )
     pendingRestore?.let { uri ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingRestore = null },
@@ -486,6 +508,8 @@ fun CardItem(
     onTrashPurchase: (Purchase) -> Unit,
     onEditCard: () -> Unit,
     onPay: () -> Unit,
+    onUnpay: () -> Unit,
+    onSavePurchases: (List<Purchase>) -> Unit,
     onEditDue: () -> Unit
 ) {
     M3Card(Modifier.fillMaxWidth().then(modifier)) {
@@ -545,15 +569,44 @@ fun CardItem(
                 if (s.dueItems.isNotEmpty()) {
                     OutlinedButton(onClick = onPay) { Text("Mark paid") }
                 }
+                if (purchases.any { it.paidInstallments > 0 }) {
+                    TextButton(onClick = onUnpay) { Text("Mark unpaid") }
+                }
                 TextButton(onClick = onToggle) { Text(if (expanded) "Hide" else "Purchases (${purchases.size})") }
             }
 
             if (expanded) {
                 if (purchases.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Calculator.groupPurchases(s.card, purchases).forEach { g ->
-                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                    g.items.forEach { p ->
-                        key(p.id) { PurchaseRow(p, onEditPurchase, onTrashPurchase) }
+                val groups = Calculator.groupPurchases(s.card, purchases)
+                val toggled = remember { mutableStateMapOf<String, Boolean>() }
+                Row {
+                    TextButton(onClick = { groups.forEach { toggled[it.key] = true } }) { Text("Expand all") }
+                    TextButton(onClick = { groups.forEach { toggled[it.key] = false } }) { Text("Collapse all") }
+                }
+                groups.forEachIndexed { gi, g ->
+                    val open = toggled[g.key] ?: (gi == 0 && g.key != "paid")
+                    Row(
+                        Modifier.fillMaxWidth().clickable { toggled[g.key] = !open }.padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
+                        Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                    if (open) g.items.forEach { p ->
+                        val sameDay = g.items.filter { it.purchaseDate == p.purchaseDate }
+                        fun move(delta: Int) {
+                            val idx = sameDay.indexOfFirst { it.id == p.id }
+                            val to = idx + delta
+                            if (to !in sameDay.indices) return
+                            val order = sameDay.toMutableList()
+                            order.add(to, order.removeAt(idx))
+                            onSavePurchases(order.mapIndexed { n, q -> q.copy(manualOrder = n) })
+                        }
+                        key(p.id) {
+                            PurchaseRow(p, onEditPurchase, onTrashPurchase,
+                                onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
+                                canMove = sameDay.size > 1, onUp = { move(-1) }, onDown = { move(1) })
+                        }
                     }
                 }
             }
@@ -592,52 +645,74 @@ fun CardItem(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PurchaseRow(p: Purchase, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { v ->
-            if (v != SwipeToDismissBoxValue.Settled) { onTrash(p); true } else false
-        }
-    )
+fun PurchaseRow(
+    p: Purchase, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
+    onFlag: () -> Unit, canMove: Boolean, onUp: () -> Unit, onDown: () -> Unit
+) {
+    var off by remember { mutableStateOf(0f) }
+    var w by remember { mutableStateOf(1) }
     HorizontalDivider()
-    SwipeToDismissBox(
-        state = state,
-        backgroundContent = {
+    Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
+        if (off != 0f) {
             Row(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                Modifier.matchParentSize().background(
+                    if (off < 0) MaterialTheme.colorScheme.errorContainer else androidx.compose.ui.graphics.Color(0xFFFFCDD2)
+                ).padding(horizontal = 16.dp),
+                horizontalArrangement = if (off < 0) Arrangement.End else Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Move to Trash", color = MaterialTheme.colorScheme.onErrorContainer)
-                Text("Move to Trash", color = MaterialTheme.colorScheme.onErrorContainer)
+                val ready = kotlin.math.abs(off) > w * 0.55f
+                Text(
+                    (if (off < 0) "Move to Trash" else if (p.flagged) "Remove mark" else "Mark") + if (ready) "  - release" else "  - keep dragging",
+                    color = MaterialTheme.colorScheme.onErrorContainer
+                )
             }
         }
-    ) {
         Row(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            Modifier.fillMaxWidth()
+                .offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }
+                .pointerInput(p.id, p.flagged) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            if (off < -w * 0.55f) onTrash(p) else if (off > w * 0.55f) onFlag()
+                            off = 0f
+                        },
+                        onDragCancel = { off = 0f },
+                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
+                    )
+                }
+                .background(if (p.flagged) androidx.compose.ui.graphics.Color(0xFFFFCDD2) else MaterialTheme.colorScheme.surfaceContainerHighest)
                 .clickable { onEdit(p) }.padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text(p.description.ifBlank { "No description" })
+                Text(
+                    p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold,
+                    color = if (p.flagged) androidx.compose.ui.graphics.Color(0xFF7F0000) else MaterialTheme.colorScheme.onSurface
+                )
                 Text(
                     buildString {
                         append(p.purchaseDate)
-                        if (p.settlementDate != null) append(" • settles ${p.settlementDate}")
+                        if (p.settlementDate != null) append(" \u2022 settles ${p.settlementDate}")
                         if (p.months > 1) {
-                            append(" • ${p.paidInstallments}/${p.months} paid")
-                            append(" • ${money(Calculator.installmentOf(p))}/month")
+                            append(" \u2022 ${p.paidInstallments}/${p.months} paid")
+                            append(" \u2022 ${money(Calculator.installmentOf(p))}/month")
                         }
-                        if (p.refunded > 0) append(" • refunded ${money(p.refunded)}")
-                        if (p.smsKey != null) append(" • SMS")
+                        if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
+                        if (p.smsKey != null) append(" \u2022 SMS")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (p.delayReason != null) {
-                    Text("Delay: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
+                    Text("Notes: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
                 }
+            }
+            if (canMove) Column {
+                Text("\u25B2", Modifier.clickable { onUp() }.padding(horizontal = 10.dp, vertical = 2.dp))
+                Text("\u25BC", Modifier.clickable { onDown() }.padding(horizontal = 10.dp, vertical = 2.dp))
             }
             Text(money(p.amount), fontWeight = FontWeight.SemiBold)
         }
@@ -850,13 +925,13 @@ fun PurchaseDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Field("Merchant name", description) { description = it }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
                 DateField("Purchase date", purchaseDate, false) { purchaseDate = it }
                 DateField("Settlement date (empty = same as purchase)", settlement, true) { settlement = it }
-                Field("Delay reason (optional)", reason) { reason = it }
-                Field("Description", description) { description = it }
                 Field("Installment months (1 = normal)", months, KeyboardType.Number) { months = it }
                 Field("Installments paid", paid, KeyboardType.Number) { paid = it }
+                Field("Notes (optional)", reason) { reason = it }
 
                 if (effective != null) Text("First payment: ${Calculator.firstPayDate(card, effective)}")
                 if (monthsV != null && monthsV > 1) {
@@ -904,6 +979,8 @@ fun PurchaseDialog(
                             delayReason = reason.trim().ifBlank { null },
                             smsKey = initial?.smsKey,
                             refunded = refundV!!,
+                            flagged = initial?.flagged ?: false,
+                            manualOrder = initial?.manualOrder ?: 0,
                             installmentAmount = if (m > 1) (if (instEdited) instText.toDoubleOrNull() else autoInst) else null
                         )
                     )

@@ -57,9 +57,19 @@ object SmsParser {
 
     val last4Regex = Regex("(?:ending(?:\\s+with)?|card|xx+|\\*+|رقم)\\s*[:#-]?\\s*(\\d{4})\\b", RegexOption.IGNORE_CASE)
 
+    /** True for debit-card messages (only credit cards are imported). */
+    fun isDebit(body: String): Boolean {
+        val l = body.lowercase()
+        val credit = l.contains("credit") || l.contains("ائتمان") || l.contains("كريديت")
+        val debit = Regex("\\bdebit\\b").containsMatchIn(l) || l.contains("ديبت") ||
+            l.contains("بطاقة الخصم") || l.contains("كارت الخصم")
+        return debit && !credit
+    }
+
     fun parse(body: String): ParsedTx? {
         val text = westernDigits(body.trim())
         val lower = text.lowercase()
+        if (isDebit(text)) return null
 
         for (r in planRegexes) {
             val m = r.find(text) ?: continue
@@ -131,18 +141,27 @@ object SmsImporter {
 
     private fun skipResult(body: String): Result {
         val lower = body.lowercase()
-        return if (SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
+        return if (SmsParser.isDebit(body) || SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
     }
 
     private suspend fun insert(db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
         val key = (sender + "|" + body.trim() + "|" + date).hashCode().toString() + "-" + body.trim().length
+        val desc = parsed.merchant ?: "SMS purchase"
+        // Already imported earlier (also catches old rows without a key, and rows in the Trash)?
+        val same = db.purchaseDao().similar(parsed.amount, date, desc)
+        if (same.any { it.smsKey == key }) return Result.DUPLICATE
+        val keyless = same.firstOrNull { it.smsKey == null }
+        if (keyless != null) {
+            db.purchaseDao().update(keyless.copy(smsKey = key))
+            return Result.DUPLICATE
+        }
         val id = db.purchaseDao().insertIgnore(
             Purchase(
                 cardId = card.id,
                 amount = parsed.amount,
                 purchaseDate = date,
-                description = parsed.merchant ?: "SMS purchase",
+                description = desc,
                 smsKey = key
             )
         )
