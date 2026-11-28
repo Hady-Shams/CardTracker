@@ -32,7 +32,8 @@ data class Card(
     val creditLimit: Double,
     val dueOverride: String? = null,  // yyyy-MM-dd, replaces the next due date until marked paid
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,   // position on the main screen
-    val owedOverride: Double? = null   // owed amount typed by hand; null = calculated from purchases
+    val owedOverride: Double? = null,  // owed amount typed by hand; null = calculated from purchases
+    @ColumnInfo(defaultValue = "1") val autoImport: Boolean = true  // live SMS import on/off for this card
 )
 
 val Card.label: String
@@ -153,8 +154,50 @@ data class Expense(
     val note: String = "",
     val smsKey: String? = null,
     val deletedAt: Long? = null,    // set when moved to Trash
-    @ColumnInfo(defaultValue = "0") val flagged: Boolean = false  // marked red by the user
+    @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
+    val debitCardId: Int? = null    // which debit card paid (debit expenses only)
 )
+
+@Entity(tableName = "debit_cards")
+data class DebitCard(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val name: String,
+    val last4: String? = null,
+    val smsSender: String? = null,
+    val startBalance: Double = 0.0,   // balance = start + deposits - spent
+    val color: Int = 0xFF2F7BFF.toInt(),
+    @ColumnInfo(defaultValue = "1") val autoImport: Boolean = true,
+    @ColumnInfo(defaultValue = "1") val depositsAdd: Boolean = true,
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0
+)
+
+@Entity(tableName = "debit_deposits", indices = [Index(value = ["smsKey"], unique = true)])
+data class DebitDeposit(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val cardId: Int,
+    val amount: Double,
+    val date: String,
+    val label: String = "",
+    val smsKey: String? = null
+)
+
+@Dao
+interface DebitDao {
+    @Insert suspend fun insert(c: DebitCard): Long
+    @Update suspend fun update(c: DebitCard)
+    @Delete suspend fun delete(c: DebitCard)
+    @Query("SELECT * FROM debit_cards ORDER BY sortOrder, id") fun observeAll(): Flow<List<DebitCard>>
+    @Query("SELECT * FROM debit_cards ORDER BY sortOrder, id") suspend fun all(): List<DebitCard>
+    @Query("DELETE FROM debit_cards") suspend fun deleteAll()
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insertDeposit(d: DebitDeposit): Long
+    @Update suspend fun updateDeposit(d: DebitDeposit)
+    @Delete suspend fun deleteDeposit(d: DebitDeposit)
+    @Query("SELECT * FROM debit_deposits ORDER BY date DESC, id DESC") fun observeDeposits(): Flow<List<DebitDeposit>>
+    @Query("SELECT * FROM debit_deposits") suspend fun allDeposits(): List<DebitDeposit>
+    @Query("DELETE FROM debit_deposits") suspend fun deleteAllDeposits()
+    @Query("SELECT * FROM debit_deposits WHERE cardId = :cardId AND amount = :amount AND date = :date")
+    suspend fun similarDeposits(cardId: Int, amount: Double, date: String): List<DebitDeposit>
+}
 
 @Entity(tableName = "recurring")
 data class Recurring(
@@ -251,6 +294,16 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
     }
 }
 
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE cards ADD COLUMN autoImport INTEGER NOT NULL DEFAULT 1")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN debitCardId INTEGER")
+        db.execSQL("CREATE TABLE IF NOT EXISTS debit_cards (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, last4 TEXT, smsSender TEXT, startBalance REAL NOT NULL, color INTEGER NOT NULL, autoImport INTEGER NOT NULL DEFAULT 1, depositsAdd INTEGER NOT NULL DEFAULT 1, sortOrder INTEGER NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS debit_deposits (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, cardId INTEGER NOT NULL, amount REAL NOT NULL, date TEXT NOT NULL, label TEXT NOT NULL, smsKey TEXT)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_debit_deposits_smsKey ON debit_deposits (smsKey)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -258,13 +311,14 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class], version = 8, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class], version = 9, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
     abstract fun expenseDao(): ExpenseDao
     abstract fun recurringDao(): RecurringDao
     abstract fun incomeDao(): IncomeDao
+    abstract fun debitDao(): DebitDao
 
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
@@ -275,7 +329,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9).build().also { INSTANCE = it }
             }
     }
 }

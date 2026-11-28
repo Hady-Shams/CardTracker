@@ -65,6 +65,13 @@ object Prefs {
         p(c).edit().putString("catBudgets", org.json.JSONObject(m).toString()).apply()
     fun recurRemind(c: Context): Boolean = p(c).getBoolean("recurRemind", true)
     fun setRecurRemind(c: Context, v: Boolean) = p(c).edit().putBoolean("recurRemind", v).apply()
+    fun catColors(c: Context): Map<String, Int> {
+        val j = p(c).getString("catColors", null) ?: return emptyMap()
+        return try { val o = org.json.JSONObject(j); o.keys().asSequence().associateWith { o.getInt(it) } } catch (_: Exception) { emptyMap() }
+    }
+    fun setCatColors(c: Context, m: Map<String, Int>) =
+        p(c).edit().putString("catColors", org.json.JSONObject(m as Map<*, *>).toString()).apply()
+
     /** Every setting as JSON, for the backup file. */
     fun exportAll(c: Context): org.json.JSONObject {
         val o = org.json.JSONObject()

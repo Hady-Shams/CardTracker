@@ -38,6 +38,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val trash: StateFlow<List<Purchase>> = db.purchaseDao().observeTrash()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val debitCards: StateFlow<List<DebitCard>> = db.debitDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val deposits: StateFlow<List<DebitDeposit>> = db.debitDao().observeDeposits()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** Result of the last SMS import, shown as a report dialog. */
+    val report = MutableStateFlow<ImportStats?>(null)
+
+    fun saveDebitCard(c: DebitCard) = viewModelScope.launch {
+        if (c.id == 0) {
+            val next = (db.debitDao().all().maxOfOrNull { it.sortOrder } ?: -1) + 1
+            db.debitDao().insert(c.copy(sortOrder = next))
+        } else db.debitDao().update(c)
+    }
+    fun saveDeposit(d: DebitDeposit) = viewModelScope.launch { if (d.id == 0) db.debitDao().insertDeposit(d) else db.debitDao().updateDeposit(d) }
+    fun deleteDeposit(d: DebitDeposit) = viewModelScope.launch { db.debitDao().deleteDeposit(d) }
+    fun deleteDebitCard(c: DebitCard) = viewModelScope.launch { db.debitDao().delete(c) }
+
+    /** Makes the card's balance equal [typed] by moving its start balance. */
+    fun setDebitBalance(c: DebitCard, typed: Double, current: Double) = viewModelScope.launch {
+        db.debitDao().update(c.copy(startBalance = c.startBalance + (typed - current)))
+    }
+
+    fun importDebit(c: DebitCard, days: Int) = viewModelScope.launch {
+        try {
+            val st = withContext(Dispatchers.IO) { SmsImporter.importDebitCard(getApplication(), c, days) }
+            report.value = st
+        } catch (e: SecurityException) {
+            message.value = "SMS permission is missing"
+        }
+    }
+
+    // ----- categories -----
+    fun setItemCategory(p: Purchase?, e: Expense?, cat: String, learnRule: Boolean) = viewModelScope.launch {
+        if (p != null) { db.purchaseDao().update(p.copy(category = cat)); if (learnRule) learn(p.description, cat) }
+        if (e != null) { db.expenseDao().update(e.copy(category = cat)); if (learnRule) learn(e.merchant, cat) }
+    }
+
+    /** Gives every item of this merchant the category and remembers the rule. */
+    fun assignMerchantCategory(merchant: String, cat: String) = viewModelScope.launch {
+        val key = Prefs.ruleKey(merchant)
+        if (key.isEmpty()) return@launch
+        val ps = db.purchaseDao().everything().filter { Prefs.ruleKey(it.description) == key }
+        if (ps.isNotEmpty()) db.purchaseDao().updateAll(ps.map { it.copy(category = cat) })
+        val es = db.expenseDao().all().filter { Prefs.ruleKey(it.merchant) == key }
+        if (es.isNotEmpty()) db.expenseDao().updateAll(es.map { it.copy(category = cat) })
+        val ctx = getApplication<Application>()
+        val rules = Prefs.rules(ctx).toMutableMap()
+        if (cat == "Other") rules.remove(key) else rules[key] = cat
+        Prefs.setRules(ctx, rules)
+    }
+
+    fun renameCategory(old: String, new: String) = viewModelScope.launch {
+        val ctx = getApplication<Application>()
+        val n = new.trim()
+        if (n.isEmpty() || n == old || old == "Other") return@launch
+        Prefs.setCategories(ctx, Prefs.categories(ctx).map { if (it == old) n else it }.distinct())
+        Prefs.setRules(ctx, Prefs.rules(ctx).mapValues { if (it.value == old) n else it.value })
+        Prefs.setBudgets(ctx, Prefs.budgets(ctx).let { b -> b.entries.associate { (if (it.key == old) n else it.key) to it.value } })
+        Prefs.setCatColors(ctx, Prefs.catColors(ctx).let { b -> b.entries.associate { (if (it.key == old) n else it.key) to it.value } })
+        val ps = db.purchaseDao().everything().filter { it.category == old }
+        if (ps.isNotEmpty()) db.purchaseDao().updateAll(ps.map { it.copy(category = n) })
+        val es = db.expenseDao().all().filter { it.category == old }
+        if (es.isNotEmpty()) db.expenseDao().updateAll(es.map { it.copy(category = n) })
+    }
+
+    fun removeCategory(name: String) = viewModelScope.launch {
+        val ctx = getApplication<Application>()
+        if (name == "Other") return@launch
+        Prefs.setCategories(ctx, Prefs.categories(ctx).filter { it != name })
+        Prefs.setRules(ctx, Prefs.rules(ctx).filterValues { it != name })
+        val ps = db.purchaseDao().everything().filter { it.category == name }
+        if (ps.isNotEmpty()) db.purchaseDao().updateAll(ps.map { it.copy(category = "Other") })
+        val es = db.expenseDao().all().filter { it.category == name }
+        if (es.isNotEmpty()) db.expenseDao().updateAll(es.map { it.copy(category = "Other") })
+    }
+
     /** One-shot message shown as a snackbar. */
     val message = MutableStateFlow<String?>(null)
 
@@ -173,7 +251,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun importSelected(card: Card, msgs: List<SmsMsg>) = viewModelScope.launch {
         closeImport()
         val st = withContext(Dispatchers.IO) { SmsImporter.importMessages(getApplication(), card, msgs) }
-        message.value = st.summary()
+        message.value = st.summary(); report.value = st
     }
 
     /**
@@ -194,7 +272,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val stats = withContext(Dispatchers.IO) { SmsImporter.importInbox(getApplication(), days) }
-            message.value = stats.describe(days)
+            message.value = stats.describe(days); if (stats.scanned > 0) report.value = stats
         } catch (e: SecurityException) {
             message.value = "SMS permission is missing"
         }
@@ -205,7 +283,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()))
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -225,6 +303,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     db.expenseDao().deleteAll()
                     db.recurringDao().deleteAll()
                     db.incomeDao().deleteAll()
+                    db.debitDao().deleteAllDeposits()
+                    db.debitDao().deleteAll()
                     db.purchaseDao().deleteAll()
                     db.cardDao().deleteAll()
                     data.cards.forEach { db.cardDao().insert(it) }
@@ -232,6 +312,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     data.expenses.forEach { db.expenseDao().insert(it) }
                     data.recurring.forEach { db.recurringDao().insert(it) }
                     data.income.forEach { db.incomeDao().insert(it) }
+                    data.debitCards.forEach { db.debitDao().insert(it) }
+                    data.deposits.forEach { db.debitDao().insertDeposit(it) }
                 }
                 data.settings?.let { Prefs.importAll(getApplication(), it) }
             }

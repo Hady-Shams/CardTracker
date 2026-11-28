@@ -28,6 +28,17 @@ class SmsParserTest {
         assertNull(SmsParser.parse("Your OTP is 123456 for transaction of EGP 100"))
     }
 
+    @Test fun realDebitMessage() {
+        val body = "Your Debit Card **7526 had a Successful transaction of EGP 2000.00 @BNA Cham. 5th Floor  H.O,your available bal.EGP294.49 for lost/stolen card call 19700"
+        val r = SmsParser.parse(body)
+        org.junit.Assert.assertNotNull(r)
+        org.junit.Assert.assertEquals(2000.0, r!!.amount, 0.001)
+        org.junit.Assert.assertTrue(r.debit)
+        org.junit.Assert.assertEquals("7526", SmsParser.last4Of(body))
+        org.junit.Assert.assertEquals(294.49, SmsParser.balanceOf(body)!!, 0.001)
+        org.junit.Assert.assertEquals("BNA Cham", r.merchant)
+    }
+
     @Test fun debitMessagesAreParsedAsDebit() {
         val r=SmsParser.parse("Debit Card ****1234 had a Successful transaction of EGP 100.00 @Shop, 01/01")
         org.junit.Assert.assertNotNull(r)

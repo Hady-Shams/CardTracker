@@ -97,12 +97,18 @@ fun ExpensesPage(
     onTrashPurchase: (Purchase) -> Unit = {},
     onFlagPurchase: (Purchase) -> Unit = {},
     onTrashExpense: (Expense) -> Unit = {},
-    onFlagExpense: (Expense) -> Unit = {}
+    onFlagExpense: (Expense) -> Unit = {},
+    onSetCategory: (Purchase?, Expense?, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onAssignMerchant: (String, String) -> Unit = { _, _ -> },
+    onRenameCategory: (String, String) -> Unit = { _, _ -> },
+    onRemoveCategory: (String) -> Unit = {}
 ) {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
     var query by remember { mutableStateOf("") }
     var pickMonth by remember { mutableStateOf(false) }
+    var showCats by remember { mutableStateOf(false) }
+    val ctx0 = LocalContext.current
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var selDay by remember(ym) { mutableStateOf<Int?>(null) }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
@@ -174,14 +180,14 @@ fun ExpensesPage(
             }
         }
         // categories
-        M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+        M3Card(Modifier.fillMaxWidth().clickable { showCats = true }, shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("By category", fontWeight = FontWeight.Bold)
+                    Text("By category  (tap to edit)", fontWeight = FontWeight.Bold)
                     if (cat.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
                     cat.take(6).forEachIndexed { i, (n, v) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).background(CAT_COLORS[i % CAT_COLORS.size], RoundedCornerShape(5.dp)))
+                            Box(Modifier.size(10.dp).background(catColor(ctx0, n, Prefs.categories(ctx0)), RoundedCornerShape(5.dp)))
                             Text("  $n", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                             Text(money(v).substringBefore('.'), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -196,7 +202,7 @@ fun ExpensesPage(
                     cat.take(6).forEachIndexed { i, (_, v) ->
                         val sw = if (sum > 0) (v / sum * 360).toFloat() else 0f
                         drawArc(
-                            CAT_COLORS[i % CAT_COLORS.size], a + 1, (sw - 2).coerceAtLeast(0.5f), false,
+                            catColor(ctx0, cat[i].first, Prefs.categories(ctx0)), a + 1, (sw - 2).coerceAtLeast(0.5f), false,
                             topLeft = Offset(inset, inset), size = Size(size.width - sw0, size.height - sw0),
                             style = Stroke(width = sw0, cap = StrokeCap.Butt)
                         )
@@ -334,11 +340,12 @@ fun ExpensesPage(
                         ) {
                             Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
                             Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(tx.title, fontWeight = FontWeight.SemiBold)
+                                Text(tx.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                 Text(tx.type.lowercase().replaceFirstChar { it.uppercase() } + if (tx.category.isNotBlank()) " | ${tx.category}" else "",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Text(money(tx.amount), fontWeight = FontWeight.Bold)
+                            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                            Text(money(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -346,11 +353,12 @@ fun ExpensesPage(
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
+    if (showCats) CategoriesScreen(ym, purchases, expenses, onSetCategory, onAssignMerchant, onRenameCategory, onRemoveCategory) { showCats = false }
     if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false })
 }
 
 @Composable
-fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?) {
+fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?) {
     var amount by remember { mutableStateOf(initial?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -358,6 +366,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
     var cat by remember { mutableStateOf(initial?.category?.takeIf { it.isNotBlank() }) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var flagged by remember { mutableStateOf(initial?.flagged ?: false) }
+    var debitCardId by remember { mutableStateOf(initial?.debitCardId) }
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -369,6 +378,13 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(type == "CASH", { type = "CASH" }, { Text("Cash") })
                     FilterChip(type == "DEBIT", { type = "DEBIT" }, { Text("Debit") })
+                }
+                if (type == "DEBIT" && debitCards.isNotEmpty()) {
+                    Text("Debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(debitCardId == null, { debitCardId = null }, { Text("None") })
+                        debitCards.forEach { c -> FilterChip(debitCardId == c.id, { debitCardId = c.id }, { Text(c.name + (c.last4?.let { " $it" } ?: "")) }) }
+                    }
                 }
                 DateField("Date", date, false) { date = it }
                 CategoryPicker(cat) { cat = it }
@@ -386,7 +402,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, onDismiss: () -> Unit,
                 val a = amount.toDoubleOrNull()
                 val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
                 if (a == null || a <= 0 || d == null) error = true
-                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged))
+                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
