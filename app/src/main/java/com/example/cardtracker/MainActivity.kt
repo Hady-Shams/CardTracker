@@ -1,5 +1,7 @@
 package com.example.cardtracker
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -245,14 +247,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             if (tab == 1) TopAppBar(
                 title = { Text(if (cardsMode == 0) "Credit Tracker" else "Debit Tracker", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
-                    val tight = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                    TextButton(contentPadding = tight, onClick = {
+                    HeaderPill("Import SMS", true) {
                         if (!hasSms) permLauncher.launch(SMS_PERMISSIONS)
                         else if (cardsMode == 1) { debitImportFor = null; showDebitImport = true }
                         else vm.openImport()
-                    }) { Text("Import SMS", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-                    if (cardsMode == 0) TextButton(contentPadding = tight, onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar", fontSize = 12.sp, maxLines = 1, softWrap = false) }
-                    TextButton(contentPadding = tight, onClick = { showTrash = true }) { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "", fontSize = 12.sp, maxLines = 1, softWrap = false) }
+                    }
+                    if (cardsMode == 0) HeaderPill(if (showCal) "Cards" else "Calendar", false) { showCal = !showCal }
+                    HeaderPill("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "", false) { showTrash = true }
+                    Spacer(Modifier.width(8.dp))
                 }
             )
         },
@@ -720,7 +722,7 @@ fun CardItem(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                OutlinedButton(onClick = onAddPurchase) { Text("+ Purchase") }
+                Button(onClick = onAddPurchase, shape = RoundedCornerShape(20.dp)) { Text("+ Purchase") }
                 TextButton(onClick = onToggle) { Text(if (expanded) "Hide purchases" else "Purchases (${purchases.size})") }
             }
 

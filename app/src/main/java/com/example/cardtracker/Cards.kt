@@ -207,8 +207,8 @@ fun DebitPage(
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Last transactions", fontWeight = FontWeight.Bold)
-                        Text("Edit card", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onEdit(c) })
+                        Text("Transactions", fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+                        Button(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
                     }
                     data class Line(val date: String, val name: String, val amount: Double, val e: Expense?, val d: DebitDeposit? = null)
                     val lines = (expenses.filter { it.debitCardId == c.id }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
@@ -228,10 +228,7 @@ fun DebitPage(
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onImport(c) }, Modifier.weight(1f)) { Text("Import SMS") }
-                OutlinedButton(onClick = { onAddDeposit(c) }, Modifier.weight(1f)) { Text("+ Add deposit") }
-            }
+            OutlinedButton(onClick = { onEdit(c) }) { Text("Edit card") }
         }
         Spacer(Modifier.height(80.dp))
     }
@@ -393,4 +390,13 @@ fun ColorPicker(color: Int, onChange: (Int) -> Unit) {
             DEBIT_COLORS.forEach { c -> Box(Modifier.size(26.dp).background(Color(c), RoundedCornerShape(13.dp)).clickable { onChange(c) }) }
         }
     }
+}
+
+@Composable
+fun HeaderPill(text: String, filled: Boolean, onClick: () -> Unit) {
+    val bg = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (filled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Box(
+        Modifier.padding(start = 6.dp).background(bg, RoundedCornerShape(16.dp)).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 7.dp)
+    ) { Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
 }
