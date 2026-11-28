@@ -101,7 +101,9 @@ fun ExpensesPage(
     onSetCategory: (Purchase?, Expense?, String, Boolean) -> Unit = { _, _, _, _ -> },
     onAssignMerchant: (String, String) -> Unit = { _, _ -> },
     onRenameCategory: (String, String) -> Unit = { _, _ -> },
-    onRemoveCategory: (String) -> Unit = {}
+    onRemoveCategory: (String) -> Unit = {},
+    recurring: List<Recurring> = emptyList(),
+    income: List<Income> = emptyList()
 ) {
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
@@ -144,6 +146,10 @@ fun ExpensesPage(
                 Text("${ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${ym.year}  \u25BE")
             }
         }
+        SafeToSpendCard(
+            SafeToSpend.compute(cards, purchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
+            java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() }
+        )
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),

@@ -165,6 +165,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val deposits by vm.deposits.collectAsState()
     val report by vm.report.collectAsState()
     var cardsMode by remember { mutableStateOf(0) }
+    var creditSel by remember { mutableStateOf(0) }
     var showDebitDialog by remember { mutableStateOf(false) }
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
     var debitImportFor by remember { mutableStateOf<DebitCard?>(null) }
@@ -191,6 +192,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         withFrameNanos { }
         swapPending = false
     }
+    val selCredit = summaries.getOrNull(creditSel.coerceIn(0, (summaries.size - 1).coerceAtLeast(0)))
     val ordered = localOrder.mapNotNull { id -> summaries.firstOrNull { it.card.id == id } } +
         summaries.filter { it.card.id !in localOrder }
 
@@ -256,9 +258,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == 1 && !showCal && cardsMode == 0) ExtendedFloatingActionButton(onClick = {
-                editingCard = null
-                showCardDialog = true
+            if (tab == 1 && !showCal) ExtendedFloatingActionButton(onClick = {
+                if (cardsMode == 0) { editingCard = null; showCardDialog = true }
+                else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
         }
     ) { pad ->
@@ -296,7 +298,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onSetCategory = { p, e, c, learn -> vm.setItemCategory(p, e, c, learn) },
                         onAssignMerchant = { m, c -> vm.assignMerchantCategory(m, c) },
                         onRenameCategory = { o, n -> vm.renameCategory(o, n) },
-                        onRemoveCategory = { vm.removeCategory(it) }
+                        onRemoveCategory = { vm.removeCategory(it) },
+                        recurring = recurringList, income = incomeList
                     )
                     10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, purchases, expenses) {}
@@ -363,18 +366,18 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } }
                 )
             }
-            if (cardsMode == 0) item(key = "totals") {
+            if (cardsMode == 0 && selCredit != null) item(key = "totals") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Owed on all cards", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("EGP ${money(summaries.sumOf { it.remaining })}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("Available ${money(summaries.sumOf { it.available })} of ${money(summaries.sumOf { it.card.creditLimit })} limit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Owed on ${selCredit.card.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("EGP ${money(selCredit.remaining)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("Available ${money(selCredit.available)} of ${money(selCredit.card.creditLimit)} limit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (cardsMode == 0) item(key = "carousel") { CreditCarousel(summaries) { c, v -> vm.setOwed(c, v) } }
-            if (cardsMode == 0 && (flaggedList.isNotEmpty() || flaggedExpenses.isNotEmpty())) item(key = "marked") {
+            if (cardsMode == 0) item(key = "carousel") { CreditCarousel(summaries, creditSel, { creditSel = it }) { c, v -> vm.setOwed(c, v) } }
+            if (cardsMode == 0 && selCredit != null && flaggedList.any { it.cardId == selCredit.card.id }) item(key = "marked") {
                 OutlinedButton(onClick = { showMarked = true }, modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.size(10.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(5.dp)))
-                    Text("  Marked items (${flaggedList.size + flaggedExpenses.size})")
+                    Text("  Marked items (${flaggedList.count { it.cardId == selCredit?.card?.id }})")
                 }
             }
             if (cardsMode == 0 && cards.isEmpty()) {
@@ -386,7 +389,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     )
                 }
             }
-            items(if (cardsMode == 0) ordered else emptyList(), key = { it.card.id }) { s ->
+            items(if (cardsMode == 0) ordered.filter { it.card.id == selCredit?.card?.id } else emptyList(), key = { it.card.id }) { s ->
                 val id = s.card.id
                 val dragMod = Modifier
                     .pointerInput(id) {
@@ -997,6 +1000,7 @@ fun CardDialog(
     var payDay by remember { mutableStateOf(initial?.lastPayDay?.toString() ?: "") }
     var limit by remember { mutableStateOf(initial?.creditLimit?.toString() ?: "") }
     var auto by remember { mutableStateOf(initial?.autoImport ?: true) }
+    var cardColor by remember { mutableStateOf(initial?.color) }
     var error by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -1013,6 +1017,9 @@ fun CardDialog(
                 Field("Statement start day (e.g. 1 or 16)", startDay, KeyboardType.Number) { startDay = it }
                 Field("Last payment day (e.g. 26 or 1)", payDay, KeyboardType.Number) { payDay = it }
                 Field("Credit limit", limit, KeyboardType.Decimal) { limit = it }
+                Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ColorPicker(cardColor ?: CREDIT_GRADS[0].toInt(), { cardColor = it })
+                if (cardColor != null) TextButton(onClick = { cardColor = null }) { Text("Automatic color") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); androidx.compose.material3.Switch(auto, { auto = it })
                 }
@@ -1044,7 +1051,8 @@ fun CardDialog(
                             dueOverride = initial?.dueOverride,
                             sortOrder = initial?.sortOrder ?: 0,
                             owedOverride = initial?.owedOverride,
-                            autoImport = auto
+                            autoImport = auto,
+                            color = cardColor
                         )
                     )
                 }

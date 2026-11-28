@@ -15,7 +15,7 @@ object Backup {
                 put("smsSender", c.smsSender ?: JSONObject.NULL)
                 put("cycleStartDay", c.cycleStartDay); put("lastPayDay", c.lastPayDay)
                 put("creditLimit", c.creditLimit); put("dueOverride", c.dueOverride ?: JSONObject.NULL)
-                put("sortOrder", c.sortOrder); put("owedOverride", c.owedOverride ?: JSONObject.NULL); put("autoImport", c.autoImport)
+                put("sortOrder", c.sortOrder); put("owedOverride", c.owedOverride ?: JSONObject.NULL); put("autoImport", c.autoImport); put("color", c.color ?: JSONObject.NULL)
             })
         }
         val pa = JSONArray()
@@ -67,7 +67,8 @@ object Backup {
                 lastPayDay = o.getInt("lastPayDay"), creditLimit = o.getDouble("creditLimit"),
                 dueOverride = o.str("dueOverride"), sortOrder = o.optInt("sortOrder", 0),
                 owedOverride = if (o.isNull("owedOverride") || !o.has("owedOverride")) null else o.getDouble("owedOverride"),
-                autoImport = o.optBoolean("autoImport", true)
+                autoImport = o.optBoolean("autoImport", true),
+                color = if (o.isNull("color")) null else o.optInt("color")
             )
         }
         val ps = (0 until root.getJSONArray("purchases").length()).map { i ->

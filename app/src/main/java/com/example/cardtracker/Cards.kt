@@ -50,7 +50,7 @@ private fun num(v: Double) = if (v % 1.0 == 0.0) v.toLong().toString() else v.to
 private fun whole(v: Double) = money(v).substringBefore('.')
 
 val DEBIT_COLORS = listOf(0xFF2F7BFF.toInt(), 0xFFF26B3A.toInt(), 0xFF4CC9A0.toInt(), 0xFFF7B731.toInt(), 0xFFB39DDB.toInt())
-private val CREDIT_GRADS = listOf(0xFFE5622F, 0xFF5B6CFF, 0xFF2E9E7A, 0xFFB06AD8)
+val CREDIT_GRADS = listOf(0xFFE5622F, 0xFF5B6CFF, 0xFF2E9E7A, 0xFFB06AD8)
 
 fun debitBalance(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expense>): Double =
     c.startBalance + deposits.filter { it.cardId == c.id }.sumOf { it.amount } - expenses.filter { it.debitCardId == c.id }.sumOf { it.amount }
@@ -142,9 +142,10 @@ fun EditAmountBox(title: String, current: Double, hint: String, resetLabel: Stri
 /** Swipeable credit card visuals plus the Edit owed box of the card on screen. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CreditCarousel(list: List<CardSummary>, onSetOwed: (Card, Double?) -> Unit) {
+fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Unit, onSetOwed: (Card, Double?) -> Unit) {
     if (list.isEmpty()) return
-    val pager = rememberPagerState(pageCount = { list.size })
+    val pager = rememberPagerState(initialPage = selected.coerceIn(0, list.size - 1), pageCount = { list.size })
+    LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalPager(pager, pageSpacing = 12.dp) { i ->
             val s = list[i]
@@ -153,7 +154,7 @@ fun CreditCarousel(list: List<CardSummary>, onSetOwed: (Card, Double?) -> Unit) 
                 title = s.card.name, last4 = s.card.last4, badge = if (s.owedOverridden) "edited" else null,
                 leftLabel = "OWED", leftValue = whole(s.remaining), rightLabel = "AVAILABLE", rightValue = whole(s.available),
                 ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${whole(limit)}",
-                c1 = Color(CREDIT_GRADS[i % CREDIT_GRADS.size])
+                c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size])
             )
         }
         PagerDots(list.size, pager.currentPage)
@@ -176,16 +177,17 @@ fun DebitPage(
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val total = cards.sumOf { debitBalance(it, deposits, expenses) }
-        Column {
-            Text("Total in debit cards", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("EGP ${money(total)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        val pager = rememberPagerState(pageCount = { cards.size })
+        cards.getOrNull(pager.currentPage)?.let { sc ->
+            Column {
+                Text("Balance of ${sc.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("EGP ${money(debitBalance(sc, deposits, expenses))}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            }
         }
         if (cards.isEmpty()) {
             Text("No debit cards yet. Add your debit cards with their balance. Set the SMS sender and last 4 digits so bank messages go to the right card.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            val pager = rememberPagerState(pageCount = { cards.size })
             HorizontalPager(pager, pageSpacing = 12.dp) { i ->
                 val c = cards[i]
                 WalletCardVisual(
@@ -231,7 +233,6 @@ fun DebitPage(
                 OutlinedButton(onClick = { onAddDeposit(c) }, Modifier.weight(1f)) { Text("+ Add deposit") }
             }
         }
-        OutlinedButton(onClick = onAdd, Modifier.fillMaxWidth()) { Text("+ Add debit card") }
         Spacer(Modifier.height(80.dp))
     }
 }
@@ -256,11 +257,7 @@ fun DebitCardDialog(initial: DebitCard?, onDismiss: () -> Unit, onSave: (DebitCa
                 Field("SMS sender (as in your messages)", sender) { sender = it }
                 if (initial == null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
                 Text("Color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DEBIT_COLORS.forEach { c ->
-                        Box(Modifier.size(if (c == color) 34.dp else 28.dp).background(Color(c), RoundedCornerShape(17.dp)).clickable { color = c })
-                    }
-                }
+                ColorPicker(color, { color = it })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); Switch(auto, { auto = it })
                 }
@@ -366,4 +363,34 @@ fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/** Free color choice: preview, hex box, hue / saturation / brightness sliders and a few quick colors. */
+@Composable
+fun ColorPicker(color: Int, onChange: (Int) -> Unit) {
+    val hsv = remember(color) { FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) } }
+    var hex by remember(color) { mutableStateOf(String.format("%06X", color and 0xFFFFFF)) }
+    fun push(h: Float, s: Float, v: Float) = onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) or (0xFF shl 24))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(40.dp).background(Color(color), RoundedCornerShape(20.dp)))
+            androidx.compose.material3.OutlinedTextField(
+                value = hex, onValueChange = { t ->
+                    val h = t.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
+                    hex = h
+                    if (h.length == 6) onChange(h.toInt(16) or (0xFF shl 24))
+                },
+                label = { Text("Hex") }, prefix = { Text("#") }, singleLine = true, modifier = Modifier.weight(1f)
+            )
+        }
+        Text("Hue", style = MaterialTheme.typography.labelSmall)
+        androidx.compose.material3.Slider(hsv[0], { push(it, hsv[1].coerceAtLeast(0.05f), hsv[2].coerceAtLeast(0.2f)) }, valueRange = 0f..360f)
+        Text("Saturation", style = MaterialTheme.typography.labelSmall)
+        androidx.compose.material3.Slider(hsv[1], { push(hsv[0], it, hsv[2]) }, valueRange = 0f..1f)
+        Text("Brightness", style = MaterialTheme.typography.labelSmall)
+        androidx.compose.material3.Slider(hsv[2], { push(hsv[0], hsv[1], it) }, valueRange = 0f..1f)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DEBIT_COLORS.forEach { c -> Box(Modifier.size(26.dp).background(Color(c), RoundedCornerShape(13.dp)).clickable { onChange(c) }) }
+        }
+    }
 }
