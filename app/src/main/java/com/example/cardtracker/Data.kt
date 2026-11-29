@@ -66,7 +66,9 @@ data class Purchase(
     @ColumnInfo(defaultValue = "0") val refunded: Double = 0.0,  // total refunded so far (full or partial)
     @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
     @ColumnInfo(defaultValue = "0") val manualOrder: Int = 0,      // order among purchases of the same date
-    val category: String? = null                                   // null/blank = automatic
+    val category: String? = null,                                  // null/blank = automatic
+    @ColumnInfo(defaultValue = "0") val isTransfer: Boolean = false,  // money moved to another account: owed, but not spending
+    val photo: String? = null                                       // file name of the attached photo
 )
 
 // ---------- DAOs ----------
@@ -156,7 +158,8 @@ data class Expense(
     val smsKey: String? = null,
     val deletedAt: Long? = null,    // set when moved to Trash
     @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
-    val debitCardId: Int? = null    // which debit card paid (debit expenses only)
+    val debitCardId: Int? = null,   // which debit card paid (debit expenses only)
+    val photo: String? = null       // file name of the attached photo
 )
 
 @Entity(tableName = "debit_cards")
@@ -181,6 +184,44 @@ data class DebitDeposit(
     val label: String = "",
     val smsKey: String? = null
 )
+
+/** Money moved between accounts. Refs: "C:<cardId>" credit, "D:<cardId>" debit, "CASH", "EXT" (outside the app). */
+@Entity(tableName = "transfers", indices = [Index(value = ["smsKey"], unique = true)])
+data class Transfer(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val fromRef: String,
+    val toRef: String,
+    val amount: Double,
+    val fee: Double = 0.0,
+    val date: String,
+    val note: String = "",
+    val smsKey: String? = null,
+    val purchaseId: Int? = null,     // credit side: the purchase row that raised the owed amount
+    val feePurchaseId: Int? = null
+)
+
+@Dao
+interface TransferDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun insert(t: Transfer): Long
+    @Update suspend fun update(t: Transfer)
+    @Delete suspend fun delete(t: Transfer)
+    @Query("SELECT * FROM transfers ORDER BY date DESC, id DESC") fun observeAll(): Flow<List<Transfer>>
+    @Query("SELECT * FROM transfers") suspend fun all(): List<Transfer>
+    @Query("DELETE FROM transfers") suspend fun deleteAll()
+}
+
+/** What a debit card holds: start + deposits + money in - money out - spending. */
+fun debitBalanceOf(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expense>, transfers: List<Transfer>): Double {
+    val ref = "D:" + c.id
+    return c.startBalance + deposits.filter { it.cardId == c.id }.sumOf { it.amount } +
+        transfers.filter { it.toRef == ref }.sumOf { it.amount } - transfers.filter { it.fromRef == ref }.sumOf { it.amount } -
+        expenses.filter { it.debitCardId == c.id && it.deletedAt == null }.sumOf { it.amount }
+}
+
+/** Cash in hand: start + money in - money out - cash expenses. */
+fun cashBalanceOf(start: Double, expenses: List<Expense>, transfers: List<Transfer>): Double =
+    start + transfers.filter { it.toRef == "CASH" }.sumOf { it.amount } - transfers.filter { it.fromRef == "CASH" }.sumOf { it.amount } -
+        expenses.filter { it.type != "DEBIT" && it.deletedAt == null }.sumOf { it.amount }
 
 @Dao
 interface DebitDao {
@@ -311,6 +352,16 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     }
 }
 
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE purchases ADD COLUMN isTransfer INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE purchases ADD COLUMN photo TEXT")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN photo TEXT")
+        db.execSQL("CREATE TABLE IF NOT EXISTS transfers (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, fromRef TEXT NOT NULL, toRef TEXT NOT NULL, amount REAL NOT NULL, fee REAL NOT NULL, date TEXT NOT NULL, note TEXT NOT NULL, smsKey TEXT, purchaseId INTEGER, feePurchaseId INTEGER)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_transfers_smsKey ON transfers (smsKey)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -318,7 +369,7 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class], version = 10, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class], version = 11, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
@@ -326,6 +377,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun recurringDao(): RecurringDao
     abstract fun incomeDao(): IncomeDao
     abstract fun debitDao(): DebitDao
+    abstract fun transferDao(): TransferDao
 
     companion object {
         @Volatile private var INSTANCE: AppDatabase? = null
@@ -336,7 +388,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { INSTANCE = it }
             }
     }
 }

@@ -44,6 +44,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val deposits: StateFlow<List<DebitDeposit>> = db.debitDao().observeDeposits()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val transfers: StateFlow<List<Transfer>> = db.transferDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val cashStart = MutableStateFlow(Prefs.cashStart(app))
+
     /** Result of the last SMS import, shown as a report dialog. */
     val report = MutableStateFlow<ImportStats?>(null)
 
@@ -53,6 +58,59 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             db.debitDao().insert(c.copy(sortOrder = next))
         } else db.debitDao().update(c)
     }
+    // ----- cash and transfers -----
+    fun setCashBalance(typed: Double, current: Double) {
+        val v = cashStart.value + (typed - current)
+        Prefs.setCashStart(getApplication(), v); cashStart.value = v
+    }
+
+    private suspend fun dropPurchases(t: Transfer) {
+        listOfNotNull(t.purchaseId, t.feePurchaseId).forEach { id ->
+            db.purchaseDao().everything().firstOrNull { it.id == id }?.let { db.purchaseDao().delete(it) }
+        }
+    }
+
+    private fun refName(ref: String, cards: List<Card>, debits: List<DebitCard>): String = when {
+        ref == "CASH" -> "Cash"
+        ref.startsWith("D:") -> debits.firstOrNull { "D:" + it.id == ref }?.let { it.name + (it.last4?.let { l -> " $l" } ?: "") } ?: "Debit"
+        ref.startsWith("C:") -> cards.firstOrNull { "C:" + it.id == ref }?.label ?: "Credit"
+        else -> "Outside"
+    }
+
+    /** Saves a transfer. From a credit card it also raises the owed amount (and adds the fee as an expense). */
+    fun saveTransfer(old: Transfer?, t0: Transfer) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                if (old != null) dropPurchases(old)
+                var t = t0.copy(purchaseId = null, feePurchaseId = null)
+                if (t.fromRef.startsWith("C:")) {
+                    val cardId = t.fromRef.removePrefix("C:").toInt()
+                    val to = refName(t.toRef, emptyList(), db.debitDao().all())
+                    val pid = db.purchaseDao().insertIgnore(Purchase(cardId = cardId, amount = t.amount, purchaseDate = t.date, description = "To $to", category = "Transfer", isTransfer = true))
+                    var fid: Long? = null
+                    if (t.fee > 0) fid = db.purchaseDao().insertIgnore(Purchase(cardId = cardId, amount = t.fee, purchaseDate = t.date, description = "Transfer fee", category = "Fees"))
+                    t = t.copy(purchaseId = pid.toInt(), feePurchaseId = fid?.toInt())
+                }
+                if (t.id == 0) db.transferDao().insert(t) else db.transferDao().update(t)
+            }
+        }
+    }
+
+    fun deleteTransfer(t: Transfer) = viewModelScope.launch {
+        withContext(Dispatchers.IO) { db.withTransaction { dropPurchases(t); db.transferDao().delete(t) } }
+    }
+
+    /** An ATM withdrawal that should count as a normal expense instead. */
+    fun transferToExpense(t: Transfer) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                val dc = t.fromRef.removePrefix("D:").toIntOrNull()
+                db.transferDao().delete(t)
+                db.expenseDao().insert(Expense(amount = t.amount, date = t.date, merchant = t.note.removePrefix("ATM ").ifBlank { "ATM" }, category = Prefs.categoryFor(getApplication(), "ATM"), type = if (dc != null) "DEBIT" else "CASH", debitCardId = dc))
+            }
+        }
+    }
+
     fun saveDeposit(d: DebitDeposit) = viewModelScope.launch { if (d.id == 0) db.debitDao().insertDeposit(d) else db.debitDao().updateDeposit(d) }
     fun deleteDeposit(d: DebitDeposit) = viewModelScope.launch { db.debitDao().deleteDeposit(d) }
     fun deleteDebitCard(c: DebitCard) = viewModelScope.launch { db.debitDao().delete(c) }
@@ -184,6 +242,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Moves a purchase to the Trash (it can be restored). */
     fun trashPurchase(p: Purchase) = viewModelScope.launch {
+        if (p.isTransfer) { db.transferDao().all().firstOrNull { it.purchaseId == p.id }?.let { deleteTransfer(it) }; return@launch }
         db.purchaseDao().update(p.copy(deletedAt = System.currentTimeMillis()))
     }
 
@@ -213,7 +272,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Marks one installment as paid for every purchase in [items]. */
-    fun payStatement(card: Card, items: List<Purchase>) = viewModelScope.launch {
+    fun payStatement(card: Card, items: List<Purchase>, fromDebit: DebitCard? = null, amount: Double = 0.0) = viewModelScope.launch {
+        if (fromDebit != null && amount > 0) db.transferDao().insert(Transfer(fromRef = "D:" + fromDebit.id, toRef = "C:" + card.id, amount = amount, date = java.time.LocalDate.now().toString(), note = "Card bill"))
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })
         if (card.dueOverride != null || card.owedOverride != null) db.cardDao().update(card.copy(dueOverride = null, owedOverride = null))
     }
@@ -280,10 +340,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- backup -----
 
+    private suspend fun photoMap(): Map<String, String>? {
+        val ctx = getApplication<Application>()
+        if (!Prefs.backupPhotos(ctx)) return null
+        val names = db.purchaseDao().everything().mapNotNull { it.photo } + db.expenseDao().all().mapNotNull { it.photo }
+        return Photos.exportAll(ctx, names)
+    }
+
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -300,6 +367,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             withContext(Dispatchers.IO) {
                 db.withTransaction {
+                    db.transferDao().deleteAll()
                     db.expenseDao().deleteAll()
                     db.recurringDao().deleteAll()
                     db.incomeDao().deleteAll()
@@ -314,8 +382,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     data.income.forEach { db.incomeDao().insert(it) }
                     data.debitCards.forEach { db.debitDao().insert(it) }
                     data.deposits.forEach { db.debitDao().insertDeposit(it) }
+                    data.transfers.forEach { db.transferDao().insert(it) }
                 }
+                Photos.importAll(getApplication(), data.photos)
                 data.settings?.let { Prefs.importAll(getApplication(), it) }
+                cashStart.value = Prefs.cashStart(getApplication())
             }
             message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses" + (if (data.settings != null) " and settings. Reopen the app to apply theme and lock." else "")
         } catch (e: Exception) {

@@ -438,6 +438,11 @@ fun SettingsDialog(
         HorizontalDivider()
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text("Saves all cards and purchases to a file you choose (Drive, Downloads...). Restore replaces everything in the app with the file.", style = MaterialTheme.typography.bodySmall)
+        var withPhotos by remember { mutableStateOf(Prefs.backupPhotos(ctx)) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Include photos", Modifier.weight(1f))
+            Switch(withPhotos, { withPhotos = it; Prefs.setBackupPhotos(ctx, it) })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onExport) { Text("Export backup") }
             OutlinedButton(onClick = onRestorePicked) { Text("Restore from file") }

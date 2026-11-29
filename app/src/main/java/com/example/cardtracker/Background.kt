@@ -23,6 +23,10 @@ import java.time.temporal.ChronoUnit
 /** Small settings kept on the phone. */
 object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    fun cashStart(c: Context): Double = (p(c).getString("cashStart", "0") ?: "0").toDoubleOrNull() ?: 0.0
+    fun setCashStart(c: Context, v: Double) = p(c).edit().putString("cashStart", v.toString()).apply()
+    fun backupPhotos(c: Context): Boolean = p(c).getBoolean("backupPhotos", true)
+    fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
     fun budget(c: Context): Double = p(c).getFloat("budget", 0f).toDouble()
     fun setBudget(c: Context, v: Double) = p(c).edit().putFloat("budget", v.toFloat()).apply()
     fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)

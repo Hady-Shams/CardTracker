@@ -84,6 +84,7 @@ fun ExpensesPage(
     cards: List<Card>,
     summaries: List<CardSummary>,
     purchases: List<Purchase>,
+    allPurchases: List<Purchase> = purchases,
     expenses: List<Expense>,
     budget: Double,
     onAdd: (String) -> Unit,
@@ -103,8 +104,11 @@ fun ExpensesPage(
     onRenameCategory: (String, String) -> Unit = { _, _ -> },
     onRemoveCategory: (String) -> Unit = {},
     recurring: List<Recurring> = emptyList(),
-    income: List<Income> = emptyList()
+    income: List<Income> = emptyList(),
+    onSaveIncome: (Income) -> Unit = {},
+    onDeleteIncome: (Income) -> Unit = {}
 ) {
+    var showSafe by remember { mutableStateOf(false) }
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
     var query by remember { mutableStateOf("") }
@@ -147,9 +151,24 @@ fun ExpensesPage(
             }
         }
         SafeToSpendCard(
-            SafeToSpend.compute(cards, purchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
-            java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() }
+            SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
+            java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() },
+            onClick = { showSafe = true }
         )
+        if (showSafe) androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showSafe = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Safe to spend", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        TextButton(onClick = { showSafe = false }) { Text("Close") }
+                    }
+                    SafeDetailContent(purchases, expenses.filter { it.deletedAt == null }, summaries, income, recurring, onSaveIncome, onDeleteIncome, allPurchases)
+                }
+            }
+        }
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
@@ -373,6 +392,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<Debit
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var flagged by remember { mutableStateOf(initial?.flagged ?: false) }
     var debitCardId by remember { mutableStateOf(initial?.debitCardId) }
+    var photo by remember { mutableStateOf(initial?.photo) }
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -395,6 +415,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<Debit
                 DateField("Date", date, false) { date = it }
                 CategoryPicker(cat) { cat = it }
                 Field("Notes (optional)", note) { note = it }
+                PhotoField(photo) { photo = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mark this expense (red)")
                     Switch(flagged, { flagged = it })
@@ -408,7 +429,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<Debit
                 val a = amount.toDoubleOrNull()
                 val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
                 if (a == null || a <= 0 || d == null) error = true
-                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null))
+                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null, photo = photo))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

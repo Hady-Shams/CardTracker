@@ -51,6 +51,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.ceil
@@ -161,6 +162,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val expenseTrash by vm.expenseTrash.collectAsState()
     val recurringList by vm.recurring.collectAsState()
     val incomeList by vm.income.collectAsState()
+    val transfers by vm.transfers.collectAsState()
+    val cashStart by vm.cashStart.collectAsState()
+    val spendPurchases = purchases.filter { !it.isTransfer }
     val flaggedList = purchases.filter { it.flagged }
     val flaggedExpenses = expenses.filter { it.flagged }
     val debitCards by vm.debitCards.collectAsState()
@@ -172,6 +176,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
     var debitImportFor by remember { mutableStateOf<DebitCard?>(null) }
     var showDebitImport by remember { mutableStateOf(false) }
+    var transferTarget by remember { mutableStateOf<Triple<Transfer?, String?, Int>?>(null) } // transfer, preset from, kind 0=normal 1=cash deposit 2=cash withdrawal
+    var payTarget by remember { mutableStateOf<CardSummary?>(null) }
     var depositTarget by remember { mutableStateOf<Pair<DebitCard, DebitDeposit?>?>(null) }
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
@@ -245,9 +251,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         topBar = {
             if (tab == 1) TopAppBar(
-                title = { Text(if (cardsMode == 0) "Credit Tracker" else "Debit Tracker", fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
+                title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
-                    HeaderPill("Import SMS", true) {
+                    if (cardsMode != 2) HeaderPill("Import SMS", true) {
                         if (!hasSms) permLauncher.launch(SMS_PERMISSIONS)
                         else if (cardsMode == 1) { debitImportFor = null; showDebitImport = true }
                         else vm.openImport()
@@ -260,7 +266,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == 1 && !showCal) ExtendedFloatingActionButton(onClick = {
+            if (tab == 1 && !showCal && cardsMode != 2) ExtendedFloatingActionButton(onClick = {
                 if (cardsMode == 0) { editingCard = null; showCardDialog = true }
                 else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
@@ -270,7 +276,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             Box(Modifier.fillMaxSize().padding(pad)) {
                 when (if (tab == 1) 10 else tab) {
                     0 -> ExpensesPage(
-                        cards = cards, summaries = summaries, purchases = purchases, expenses = expenses, budget = budget,
+                        cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
                         onAdd = { expenseTarget = null to it },
                         onEditExpense = { expenseTarget = it to it.type },
                         onEditPurchase = { c, p -> purchaseTarget = c to p },
@@ -301,12 +307,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onAssignMerchant = { m, c -> vm.assignMerchantCategory(m, c) },
                         onRenameCategory = { o, n -> vm.renameCategory(o, n) },
                         onRemoveCategory = { vm.removeCategory(it) },
-                        recurring = recurringList, income = incomeList
+                        recurring = recurringList, income = incomeList,
+                        onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
-                    2 -> StatsDialog(cards, purchases, expenses) {}
+                    2 -> StatsDialog(cards, spendPurchases, expenses) {}
                     3 -> PlanPage(
-                        purchases = purchases, expenses = expenses, summaries = summaries, recurring = recurringList, income = incomeList,
+                        purchases = spendPurchases, expenses = expenses, summaries = summaries, recurring = recurringList, income = incomeList,
                         onSaveRecurring = { vm.saveRecurring(it) }, onDeleteRecurring = { vm.deleteRecurring(it) },
                         onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
                         onMonthlyBudgetSaved = { budget = Prefs.budget(ctx) }
@@ -358,7 +365,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             item(key = "switch") { CardsSwitch(cardsMode) { cardsMode = it } }
             if (cardsMode == 1) item(key = "debitpage") {
                 DebitPage(
-                    cards = debitCards, deposits = deposits, expenses = expenses,
+                    cards = debitCards, deposits = deposits, expenses = expenses, transfers = transfers, creditCards = cards,
+                    onTransfer = { transferTarget = Triple(null, "D:" + it.id, 0) },
+                    onEditTransfer = { transferTarget = Triple(it, null, 0) },
                     onAdd = { editingDebit = null; showDebitDialog = true },
                     onEdit = { editingDebit = it; showDebitDialog = true },
                     onSetBalance = { c, v, cur -> vm.setDebitBalance(c, v, cur) },
@@ -368,14 +377,24 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } }
                 )
             }
-            if (cardsMode == 0 && selCredit != null) item(key = "totals") {
+            if (cardsMode == 2) item(key = "cashpage") {
+                CashPage(
+                    expenses = expenses, transfers = transfers, start = cashStart, credits = cards, debits = debitCards,
+                    onSetBalance = { v, cur -> vm.setCashBalance(v, cur) },
+                    onDeposit = { transferTarget = Triple(null, null, 1) },
+                    onWithdraw = { transferTarget = Triple(null, null, 2) },
+                    onOpenExpense = { expenseTarget = it to it.type },
+                    onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) }
+                )
+            }
+            if (false && cardsMode == 0 && selCredit != null) item(key = "totals") {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Owed on ${selCredit.card.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("EGP ${money(selCredit.remaining)}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("Available ${money(selCredit.available)} of ${money(selCredit.card.creditLimit)} limit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (cardsMode == 0) item(key = "carousel") { CreditCarousel(summaries, creditSel, { creditSel = it }) { c, v -> vm.setOwed(c, v) } }
+            if (cardsMode == 0) item(key = "carousel") { CreditCarousel(summaries, creditSel, { creditSel = it }) { owedTarget = it } }
             if (cardsMode == 0 && selCredit != null && flaggedList.any { it.cardId == selCredit.card.id }) item(key = "marked") {
                 OutlinedButton(onClick = { showMarked = true }, modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.size(10.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(5.dp)))
@@ -438,7 +457,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     expanded = expandedId == s.card.id,
                     onToggle = { expandedId = if (expandedId == s.card.id) null else s.card.id },
                     onAddPurchase = { purchaseTarget = s.card to null },
-                    onEditPurchase = { purchaseTarget = s.card to it },
+                    onEditPurchase = { p -> if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) } else purchaseTarget = s.card to p },
                     onTrashPurchase = { p ->
                         vm.trashPurchase(p)
                         scope.launch {
@@ -449,7 +468,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         }
                     },
                     onEditCard = { editingCard = s.card; showCardDialog = true },
-                    onPay = {
+                    onTransfer = { transferTarget = Triple(null, "C:" + s.card.id, 0) },
+                    onPay = { if (debitCards.isNotEmpty()) payTarget = s else {
                         val items = s.dueItems
                         val card0 = s.card
                         vm.payStatement(card0, items)
@@ -459,7 +479,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             }
                             if (r == SnackbarResult.ActionPerformed) vm.undoPay(card0, items)
                         }
-                    },
+                    } },
                     onUnpay = { vm.unpayLast(s.card, purchases) },
                     onSavePurchases = { vm.savePurchases(it) },
                     onEditDue = { dueTarget = s.card },
@@ -470,6 +490,47 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
 
+    payTarget?.let { s ->
+        var from by remember(s.card.id) { mutableStateOf<Int?>(null) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { payTarget = null },
+            title = { Text("Mark paid - ${s.card.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${money(s.dueAmount)} due")
+                    Text("Pay from debit (optional)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        androidx.compose.material3.FilterChip(from == null, { from = null }, { Text("None") })
+                        debitCards.forEach { d -> androidx.compose.material3.FilterChip(from == d.id, { from = d.id }, { Text(d.name + (d.last4?.let { " $it" } ?: "")) }) }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val items = s.dueItems
+                    val card0 = s.card
+                    vm.payStatement(card0, items, debitCards.firstOrNull { it.id == from }, s.dueAmount)
+                    payTarget = null
+                    scope.launch {
+                        val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                            snackbar.showSnackbar("Marked paid", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                        }
+                        if (r == SnackbarResult.ActionPerformed) vm.undoPay(card0, items)
+                    }
+                }) { Text("Mark paid") }
+            },
+            dismissButton = { TextButton(onClick = { payTarget = null }) { Text("Cancel") } }
+        )
+    }
+    transferTarget?.let { (t, preset, kind) ->
+        val done = { transferTarget = null }
+        if (kind == 0) TransferDialog(t, preset, cards, debitCards, onDismiss = done,
+            onSave = { vm.saveTransfer(t, it); done() },
+            onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
+            onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null)
+        else CashMoveDialog(t, kind == 1, onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
+            onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null)
+    }
     if (showDebitDialog) {
         val cur = editingDebit
         DebitCardDialog(cur, onDismiss = { showDebitDialog = false }, onSave = { vm.saveDebitCard(it); showDebitDialog = false },
@@ -655,7 +716,8 @@ fun CardItem(
     onSavePurchases: (List<Purchase>) -> Unit,
     onEditDue: () -> Unit,
     onEditOwed: () -> Unit,
-    onResetOwed: () -> Unit
+    onResetOwed: () -> Unit,
+    onTransfer: () -> Unit = {}
 ) {
     M3Card(Modifier.fillMaxWidth().then(modifier)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -685,9 +747,8 @@ fun CardItem(
                 Stat("Available", money(s.available), Modifier.weight(1f))
             }
 
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onEditOwed) { Text("Edit owed") }
-                if (s.owedOverridden) TextButton(onClick = onResetOwed) { Text("Reset to default (${money(s.owedDefault)})") }
+            if (s.owedOverridden) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onResetOwed) { Text("Reset to default (${money(s.owedDefault)})") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -722,7 +783,10 @@ fun CardItem(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Button(onClick = onAddPurchase, shape = RoundedCornerShape(20.dp)) { Text("+ Purchase") }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = onAddPurchase, shape = RoundedCornerShape(20.dp)) { Text("+ Purchase") }
+                    OutlinedButton(onClick = onTransfer, shape = RoundedCornerShape(20.dp)) { Text("Transfer") }
+                }
                 TextButton(onClick = onToggle) { Text(if (expanded) "Hide purchases" else "Purchases (${purchases.size})") }
             }
 
@@ -849,6 +913,7 @@ fun PurchaseRow(
             } else androidx.compose.foundation.layout.Spacer(Modifier.width(15.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (p.isTransfer) Text("\u2194 ", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (p.refunded >= p.amount && p.amount > 0) Text("  REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                     else if (p.refunded > 0) Text("  PARTLY REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
@@ -863,6 +928,7 @@ fun PurchaseRow(
                         if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
                         if (!p.category.isNullOrBlank()) append(" \u2022 ${p.category}")
                         if (p.smsKey != null) append(" \u2022 SMS")
+                        if (p.photo != null) append(" \u2022 \uD83D\uDCF7")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1083,6 +1149,7 @@ fun PurchaseDialog(
     var paid by remember { mutableStateOf((initial?.paidInstallments ?: 0).toString()) }
     var reason by remember { mutableStateOf(initial?.delayReason ?: "") }
     var category by remember { mutableStateOf(initial?.category?.takeIf { it.isNotBlank() }) }
+    var photo by remember { mutableStateOf(initial?.photo) }
     var error by remember { mutableStateOf(false) }
 
     val amountV = amount.toDoubleOrNull()
@@ -1113,6 +1180,7 @@ fun PurchaseDialog(
                 Field("Installment months (1 = normal)", months, KeyboardType.Number) { months = it }
                 Field("Installments paid", paid, KeyboardType.Number) { paid = it }
                 Field("Notes (optional)", reason) { reason = it }
+                PhotoField(photo) { photo = it }
 
                 if (effective != null) Text("First payment: ${Calculator.firstPayDate(card, effective)}")
                 if (monthsV != null && monthsV > 1) {
@@ -1163,6 +1231,8 @@ fun PurchaseDialog(
                             flagged = initial?.flagged ?: false,
                             category = category,
                             manualOrder = initial?.manualOrder ?: 0,
+                            isTransfer = initial?.isTransfer ?: false,
+                            photo = photo,
                             installmentAmount = if (m > 1) (if (instEdited) instText.toDoubleOrNull() else autoInst) else null
                         )
                     )

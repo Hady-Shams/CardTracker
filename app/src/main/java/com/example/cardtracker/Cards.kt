@@ -52,13 +52,13 @@ private fun whole(v: Double) = money(v).substringBefore('.')
 val DEBIT_COLORS = listOf(0xFF2F7BFF.toInt(), 0xFFF26B3A.toInt(), 0xFF4CC9A0.toInt(), 0xFFF7B731.toInt(), 0xFFB39DDB.toInt())
 val CREDIT_GRADS = listOf(0xFFE5622F, 0xFF5B6CFF, 0xFF2E9E7A, 0xFFB06AD8)
 
-fun debitBalance(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expense>): Double =
-    c.startBalance + deposits.filter { it.cardId == c.id }.sumOf { it.amount } - expenses.filter { it.debitCardId == c.id }.sumOf { it.amount }
+fun debitBalance(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expense>, transfers: List<Transfer> = emptyList()): Double =
+    debitBalanceOf(c, deposits, expenses, transfers)
 
 @Composable
 fun CardsSwitch(active: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
-        listOf("Credit", "Debit").forEachIndexed { i, l ->
+        listOf("Credit", "Debit", "Cash").forEachIndexed { i, l ->
             Box(
                 Modifier.weight(1f).background(if (i == active) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(21.dp))
                     .clickable { onChange(i) }.padding(vertical = 8.dp),
@@ -75,11 +75,11 @@ fun CardsSwitch(active: Int, onChange: (Int) -> Unit) {
 @Composable
 fun WalletCardVisual(
     title: String, last4: String?, badge: String?, leftLabel: String, leftValue: String,
-    rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color
+    rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier
 ) {
     val c2 = Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
-        Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(26.dp)).padding(20.dp),
+        modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(26.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
@@ -121,28 +121,10 @@ fun PagerDots(count: Int, current: Int) {
     }
 }
 
-@Composable
-fun EditAmountBox(title: String, current: Double, hint: String, resetLabel: String?, onSave: (Double) -> Unit, onReset: (() -> Unit)?) {
-    var text by remember(title, current) { mutableStateOf(num(current)) }
-    M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it }, Modifier.weight(1f), singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                TextButton(onClick = { text.toDoubleOrNull()?.let(onSave) }) { Text("Save", fontWeight = FontWeight.Bold) }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                if (resetLabel != null && onReset != null) OutlinedButton(onClick = onReset) { Text(resetLabel) }
-            }
-        }
-    }
-}
-
 /** Swipeable credit card visuals plus the Edit owed box of the card on screen. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Unit, onSetOwed: (Card, Double?) -> Unit) {
+fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Unit, onEditOwed: (CardSummary) -> Unit) {
     if (list.isEmpty()) return
     val pager = rememberPagerState(initialPage = selected.coerceIn(0, list.size - 1), pageCount = { list.size })
     LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
@@ -154,34 +136,35 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Un
                 title = s.card.name, last4 = s.card.last4, badge = if (s.owedOverridden) "edited" else null,
                 leftLabel = "OWED", leftValue = whole(s.remaining), rightLabel = "AVAILABLE", rightValue = whole(s.available),
                 ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${whole(limit)}",
-                c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size])
+                c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
+                modifier = Modifier.clickable { onEditOwed(s) }
             )
         }
         PagerDots(list.size, pager.currentPage)
-        val s = list[pager.currentPage.coerceIn(0, list.size - 1)]
-        EditAmountBox(
-            "Edit owed for ${s.card.label}", s.remaining, "Default from purchases: ${whole(s.owedDefault)}",
-            if (s.owedOverridden) "Reset to default" else null,
-            onSave = { v -> onSetOwed(s.card, if (Math.abs(v - s.owedDefault) < 0.005) null else v) },
-            onReset = { onSetOwed(s.card, null) }
-        )
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DebitPage(
-    cards: List<DebitCard>, deposits: List<DebitDeposit>, expenses: List<Expense>,
+    cards: List<DebitCard>, deposits: List<DebitDeposit>, expenses: List<Expense>, transfers: List<Transfer>,
+    creditCards: List<Card>,
+    onTransfer: (DebitCard) -> Unit, onEditTransfer: (Transfer) -> Unit,
     onAdd: () -> Unit, onEdit: (DebitCard) -> Unit, onSetBalance: (DebitCard, Double, Double) -> Unit,
     onImport: (DebitCard) -> Unit, onOpenExpense: (Expense) -> Unit,
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val pager = rememberPagerState(pageCount = { cards.size })
+        var editBal by remember { mutableStateOf<DebitCard?>(null) }
+        editBal?.let { c ->
+            val cur = debitBalance(c, deposits, expenses, transfers)
+            AmountDialog("Balance of ${c.name}", cur, { editBal = null }) { onSetBalance(c, it, cur); editBal = null }
+        }
         cards.getOrNull(pager.currentPage)?.let { sc ->
             Column {
                 Text("Balance of ${sc.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("EGP ${money(debitBalance(sc, deposits, expenses))}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("EGP ${money(debitBalance(sc, deposits, expenses, transfers))}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
         }
         if (cards.isEmpty()) {
@@ -192,33 +175,36 @@ fun DebitPage(
                 val c = cards[i]
                 WalletCardVisual(
                     title = c.name, last4 = c.last4, badge = if (c.autoImport) "auto import" else null,
-                    leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses)), rightLabel = "", rightValue = "",
-                    ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color)
+                    leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
+                    ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
+                    modifier = Modifier.clickable { editBal = c }
                 )
             }
             PagerDots(cards.size, pager.currentPage)
             val c = cards[pager.currentPage.coerceIn(0, cards.size - 1)]
-            val bal = debitBalance(c, deposits, expenses)
-            val dep = deposits.filter { it.cardId == c.id }.sumOf { it.amount }
-            val spent = expenses.filter { it.debitCardId == c.id }.sumOf { it.amount }
-            EditAmountBox("Edit balance for ${c.name}${if (c.last4 != null) " ${c.last4}" else ""}", bal,
-                "Start ${whole(c.startBalance)} + deposits ${whole(dep)} - spent ${whole(spent)}", null,
-                onSave = { onSetBalance(c, it, bal) }, onReset = null)
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Transactions", fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
-                        Button(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
+                            OutlinedButton(onClick = { onTransfer(c) }, shape = RoundedCornerShape(20.dp)) { Text("Transfer") }
+                        }
                     }
-                    data class Line(val date: String, val name: String, val amount: Double, val e: Expense?, val d: DebitDeposit? = null)
+                    data class Line(val date: String, val name: String, val amount: Double, val e: Expense?, val d: DebitDeposit? = null, val t: Transfer? = null)
                     val lines = (expenses.filter { it.debitCardId == c.id }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
-                        deposits.filter { it.cardId == c.id }.map { Line(it.date, it.label.ifBlank { "Deposit" }, it.amount, null, it) })
-                        .sortedByDescending { it.date }.take(6)
+                        deposits.filter { it.cardId == c.id }.map { Line(it.date, it.label.ifBlank { "Deposit" }, it.amount, null, it) } +
+                        transfers.filter { it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id }.map { t ->
+                            val out = t.fromRef == "D:" + c.id
+                            Line(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, creditCards, cards), if (out) -t.amount else t.amount, null, null, t)
+                        })
+                        .sortedByDescending { it.date }.take(8)
                     if (lines.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     lines.forEach { l ->
-                        Row(Modifier.fillMaxWidth().clickable { l.e?.let(onOpenExpense); l.d?.let(onEditDeposit) }, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(Modifier.fillMaxWidth().clickable { l.e?.let(onOpenExpense); l.d?.let(onEditDeposit); l.t?.let(onEditTransfer) }, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(Modifier.weight(1f)) {
-                                Text(l.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                                Text((if (l.t != null) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
+                                    color = if (l.t != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                                 Text(l.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Spacer(Modifier.width(8.dp))

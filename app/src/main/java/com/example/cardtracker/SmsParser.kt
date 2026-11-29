@@ -217,10 +217,24 @@ object SmsImporter {
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEPOSIT
     }
 
+    /** Cash withdrawals at a machine (ATM or BNA) move money from the card to cash. */
+    fun isAtm(body: String, merchant: String?): Boolean =
+        Regex("\\bATM\\b", RegexOption.IGNORE_CASE).containsMatchIn(body) || (merchant?.trim()?.startsWith("BNA", ignoreCase = true) == true)
+
+    private suspend fun insertAtmTransfer(db: AppDatabase, card: DebitCard, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
+        val date = dateOf(millis)
+        val key = keyOf(sender, body, date)
+        val desc = parsed.merchant ?: "ATM"
+        if (db.expenseDao().similar(parsed.amount, date, desc).isNotEmpty()) return Result.DUPLICATE
+        val id = db.transferDao().insert(Transfer(fromRef = "D:" + card.id, toRef = "CASH", amount = parsed.amount, date = date, note = "ATM " + desc, smsKey = key))
+        return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
+    }
+
     /** Message goes to this debit card: a purchase becomes a debit expense, money in becomes a deposit. */
     private suspend fun toDebitCard(ctx: Context, db: AppDatabase, card: DebitCard, sender: String, body: String, millis: Long): Result {
         val parsed = SmsParser.parse(body)
-        val r = if (parsed != null) insertDebitExpense(ctx, db, card.id, parsed, sender, body, millis) else {
+        val r = if (parsed != null && isAtm(body, parsed.merchant)) insertAtmTransfer(db, card, parsed, sender, body, millis)
+        else if (parsed != null) insertDebitExpense(ctx, db, card.id, parsed, sender, body, millis) else {
             val dep = SmsParser.parseDeposit(body)
             if (dep != null) (if (card.depositsAdd) insertDeposit(db, card, dep, sender, body, millis) else Result.IGNORED) else skipResult(body)
         }
@@ -230,9 +244,8 @@ object SmsImporter {
     /** Sets the card's balance to the one the bank wrote in its message. */
     private suspend fun syncBalance(db: AppDatabase, cardId: Int, balance: Double) {
         val c = db.debitDao().all().firstOrNull { it.id == cardId } ?: return
-        val deps = db.debitDao().allDeposits().filter { it.cardId == cardId }.sumOf { it.amount }
-        val spent = db.expenseDao().all().filter { it.debitCardId == cardId && it.deletedAt == null }.sumOf { it.amount }
-        db.debitDao().update(c.copy(startBalance = balance - deps + spent))
+        val cur = debitBalanceOf(c, db.debitDao().allDeposits(), db.expenseDao().all(), db.transferDao().all())
+        db.debitDao().update(c.copy(startBalance = c.startBalance + (balance - cur)))
     }
 
     private suspend fun insertCredit(ctx: Context, db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {

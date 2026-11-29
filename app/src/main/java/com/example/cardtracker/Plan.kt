@@ -101,7 +101,7 @@ fun PlanPage(
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
-            listOf("Budgets", "Recurring", "Cash flow").forEachIndexed { i, l ->
+            listOf("Budgets", "Recurring").forEachIndexed { i, l ->
                 Box(
                     Modifier.weight(1f).background(if (sub == i) primary else Color.Transparent, RoundedCornerShape(21.dp))
                         .clickable { sub = i }.padding(vertical = 9.dp),
@@ -113,8 +113,7 @@ fun PlanPage(
         }
         when (sub) {
             0 -> BudgetsTab(purchases, expenses, onMonthlyBudgetSaved)
-            1 -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring)
-            else -> CashFlowTab(purchases, expenses, summaries, income, onSaveIncome, onDeleteIncome)
+            else -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -290,27 +289,28 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
 }
 
 @Composable
-private fun CashFlowTab(
+fun SafeDetailContent(
     purchases: List<Purchase>, expenses: List<Expense>, summaries: List<CardSummary>,
-    income: List<Income>, onSave: (Income) -> Unit, onDelete: (Income) -> Unit
+    income: List<Income>, recurring: List<Recurring>, onSave: (Income) -> Unit, onDelete: (Income) -> Unit,
+    allPurchases: List<Purchase> = purchases
 ) {
     val today = LocalDate.now()
     val ym = YearMonth.from(today)
     val inc = income.filter { ymOf(it.date) == ym }
     val totalIncome = inc.sumOf { it.amount }
-    val spent = monthCategorySpend(purchases, expenses, ym).values.sum()
-    val left = totalIncome - spent
+    val sr = SafeToSpend.compute(summaries.map { it.card }, allPurchases, expenses, recurring, income, today)
+    val spent = sr.debitCash + sr.creditDue
+    val left = sr.safe
     val daysLeft = (ym.lengthOfMonth() - today.dayOfMonth).coerceAtLeast(1)
-    val creditDue = summaries.filter { s -> s.dueDate?.let { YearMonth.from(it) == ym } == true && s.dueDate.isAfter(today.minusDays(1)) }.sumOf { it.dueAmount }
     var edit by remember { mutableStateOf<Income?>(null) }
     var adding by remember { mutableStateOf(false) }
 
     Tile(C_CASH) {
         val ink = Color(0xFF0F3D30)
-        Text("Left until month end", color = ink, style = MaterialTheme.typography.bodyMedium)
+        Text("Safe to spend this month", color = ink, style = MaterialTheme.typography.bodyMedium)
         Text("EGP ${whole(left)}", color = if (left < 0) C_RED else ink, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text("${ym.lengthOfMonth() - today.dayOfMonth} days left" + if (left > 0) " | about ${whole(left / daysLeft)} per day" else "", color = ink, style = MaterialTheme.typography.bodySmall)
-        Text("Income ${whole(totalIncome)} - Spent ${whole(spent)}", color = ink, style = MaterialTheme.typography.bodySmall)
+        Text("Income ${whole(totalIncome)} - Spent ${whole(spent)} - Recurring ${whole(sr.recurring)}", color = ink, style = MaterialTheme.typography.bodySmall)
     }
     Row2 {
         Text("Income vs spending", fontWeight = FontWeight.Bold)
@@ -326,7 +326,8 @@ private fun CashFlowTab(
             LinearProgressIndicator(progress = { (spent / top).toFloat() }, modifier = Modifier.weight(1f).height(12.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         }
         Text(whole(spent), Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-        if (creditDue > 0) Text("Credit still to pay this month: ${whole(creditDue)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Spent = debit + cash ${whole(sr.debitCash)} + credit bills due this month ${whole(sr.creditDue)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (sr.dueLater > 0) Text("Credit due later: ${whole(sr.dueLater)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Text("Income this month", fontWeight = FontWeight.Bold)
     if (inc.isEmpty()) Text("No income added for this month.", color = MaterialTheme.colorScheme.onSurfaceVariant)
