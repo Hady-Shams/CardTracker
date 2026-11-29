@@ -383,7 +383,7 @@ fun ExpensesPage(
 }
 
 @Composable
-fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?) {
+fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?) {
     var amount by remember { mutableStateOf(initial?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -391,7 +391,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, debitCards: List<Debit
     var cat by remember { mutableStateOf(initial?.category?.takeIf { it.isNotBlank() }) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var flagged by remember { mutableStateOf(initial?.flagged ?: false) }
-    var debitCardId by remember { mutableStateOf(initial?.debitCardId) }
+    var debitCardId by remember { mutableStateOf(initial?.debitCardId ?: presetDebitId) }
     var photo by remember { mutableStateOf(initial?.photo) }
     var error by remember { mutableStateOf(false) }
     AlertDialog(

@@ -75,7 +75,8 @@ fun CardsSwitch(active: Int, onChange: (Int) -> Unit) {
 @Composable
 fun WalletCardVisual(
     title: String, last4: String?, badge: String?, leftLabel: String, leftValue: String,
-    rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier
+    rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier,
+    footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null
 ) {
     val c2 = Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
@@ -106,7 +107,15 @@ fun WalletCardVisual(
                 Box(Modifier.fillMaxWidth(ratio.coerceIn(0.02f, 1f)).height(8.dp).background(Color(0xFFF7D07A), RoundedCornerShape(4.dp)))
             }
         }
-        Text(footer, color = Color(0xFFE8E8EE), fontSize = 10.sp)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text(footer, color = Color(0xFFE8E8EE), fontSize = 10.sp)
+                if (footer2.isNotEmpty()) Text(footer2, color = footer2Color, fontSize = 10.sp, fontWeight = if (footer2Color != Color(0xFFE8E8EE)) FontWeight.Bold else FontWeight.Normal)
+            }
+            if (action != null) Box(
+                Modifier.background(Color(0xFFF7D07A), RoundedCornerShape(14.dp)).clickable { action.second() }.padding(horizontal = 12.dp, vertical = 6.dp)
+            ) { Text(action.first, color = Color(0xFF3B2E00), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+        }
     }
 }
 
@@ -121,10 +130,10 @@ fun PagerDots(count: Int, current: Int) {
     }
 }
 
-/** Swipeable credit card visuals plus the Edit owed box of the card on screen. */
+/** Swipeable credit card visuals. Tap opens the full edit screen; Mark paid sits on the card. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Unit, onEditOwed: (CardSummary) -> Unit) {
+fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.LocalDate, onSelect: (Int) -> Unit, onEdit: (CardSummary) -> Unit, onPay: (CardSummary) -> Unit) {
     if (list.isEmpty()) return
     val pager = rememberPagerState(initialPage = selected.coerceIn(0, list.size - 1), pageCount = { list.size })
     LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
@@ -132,12 +141,21 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Un
         HorizontalPager(pager, pageSpacing = 12.dp) { i ->
             val s = list[i]
             val limit = s.card.creditLimit
+            val days = s.dueDate?.let { java.time.temporal.ChronoUnit.DAYS.between(today, it) }
+            val dueText = when {
+                s.dueDate == null -> "Nothing due"
+                s.overdue -> "Overdue by ${-days!!} days: ${money(s.dueAmount)}"
+                days == 0L -> "Due today: ${money(s.dueAmount)}"
+                else -> "Next due ${money(s.dueAmount)} by ${s.dueDate}"
+            }
             WalletCardVisual(
                 title = s.card.name, last4 = s.card.last4, badge = if (s.owedOverridden) "edited" else null,
                 leftLabel = "OWED", leftValue = whole(s.remaining), rightLabel = "AVAILABLE", rightValue = whole(s.available),
                 ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${whole(limit)}",
+                footer2 = dueText, footer2Color = if (s.overdue) Color(0xFFFF8A80) else Color(0xFFE8E8EE),
+                action = if (s.dueItems.isNotEmpty()) ("Mark paid" to { onPay(s) }) else null,
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
-                modifier = Modifier.clickable { onEditOwed(s) }
+                modifier = Modifier.clickable { onEdit(s) }
             )
         }
         PagerDots(list.size, pager.currentPage)
@@ -148,25 +166,15 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, onSelect: (Int) -> Un
 @Composable
 fun DebitPage(
     cards: List<DebitCard>, deposits: List<DebitDeposit>, expenses: List<Expense>, transfers: List<Transfer>,
-    creditCards: List<Card>,
+    creditCards: List<Card>, selected: Int, onSelect: (Int) -> Unit,
     onTransfer: (DebitCard) -> Unit, onEditTransfer: (Transfer) -> Unit,
-    onAdd: () -> Unit, onEdit: (DebitCard) -> Unit, onSetBalance: (DebitCard, Double, Double) -> Unit,
-    onImport: (DebitCard) -> Unit, onOpenExpense: (Expense) -> Unit,
+    onEdit: (DebitCard) -> Unit, onOpenExpense: (Expense) -> Unit,
+    onAddExpense: (DebitCard) -> Unit,
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        val pager = rememberPagerState(pageCount = { cards.size })
-        var editBal by remember { mutableStateOf<DebitCard?>(null) }
-        editBal?.let { c ->
-            val cur = debitBalance(c, deposits, expenses, transfers)
-            AmountDialog("Balance of ${c.name}", cur, { editBal = null }) { onSetBalance(c, it, cur); editBal = null }
-        }
-        cards.getOrNull(pager.currentPage)?.let { sc ->
-            Column {
-                Text("Balance of ${sc.name}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("EGP ${money(debitBalance(sc, deposits, expenses, transfers))}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-            }
-        }
+        val pager = rememberPagerState(initialPage = selected.coerceIn(0, (cards.size - 1).coerceAtLeast(0)), pageCount = { cards.size })
+        LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
         if (cards.isEmpty()) {
             Text("No debit cards yet. Add your debit cards with their balance. Set the SMS sender and last 4 digits so bank messages go to the right card.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -177,20 +185,19 @@ fun DebitPage(
                     title = c.name, last4 = c.last4, badge = if (c.autoImport) "auto import" else null,
                     leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
                     ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
-                    modifier = Modifier.clickable { editBal = c }
+                    modifier = Modifier.clickable { onEdit(c) }
                 )
             }
             PagerDots(cards.size, pager.currentPage)
             val c = cards[pager.currentPage.coerceIn(0, cards.size - 1)]
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onAddExpense(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Expense") }
+                OutlinedButton(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
+                OutlinedButton(onClick = { onTransfer(c) }, shape = RoundedCornerShape(20.dp)) { Text("Transfer") }
+            }
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Transactions", fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Button(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
-                            OutlinedButton(onClick = { onTransfer(c) }, shape = RoundedCornerShape(20.dp)) { Text("Transfer") }
-                        }
-                    }
+                    Text("Transactions", fontWeight = FontWeight.Bold)
                     data class Line(val date: String, val name: String, val amount: Double, val e: Expense?, val d: DebitDeposit? = null, val t: Transfer? = null)
                     val lines = (expenses.filter { it.debitCardId == c.id }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
                         deposits.filter { it.cardId == c.id }.map { Line(it.date, it.label.ifBlank { "Deposit" }, it.amount, null, it) } +
@@ -214,18 +221,17 @@ fun DebitPage(
                     }
                 }
             }
-            OutlinedButton(onClick = { onEdit(c) }) { Text("Edit card") }
         }
         Spacer(Modifier.height(80.dp))
     }
 }
 
 @Composable
-fun DebitCardDialog(initial: DebitCard?, onDismiss: () -> Unit, onSave: (DebitCard) -> Unit, onDelete: (() -> Unit)?) {
+fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveBalance: ((Double) -> Unit)? = null, onDismiss: () -> Unit, onSave: (DebitCard) -> Unit, onDelete: (() -> Unit)?) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var last4 by remember { mutableStateOf(initial?.last4 ?: "") }
     var sender by remember { mutableStateOf(initial?.smsSender ?: "") }
-    var balance by remember { mutableStateOf("") }
+    var balance by remember { mutableStateOf(if (initial == null) "" else currentBalance?.let { num(it) } ?: "") }
     var color by remember { mutableStateOf(initial?.color ?: DEBIT_COLORS[0]) }
     var auto by remember { mutableStateOf(initial?.autoImport ?: true) }
     var dep by remember { mutableStateOf(initial?.depositsAdd ?: true) }
@@ -238,7 +244,7 @@ fun DebitCardDialog(initial: DebitCard?, onDismiss: () -> Unit, onSave: (DebitCa
                 Field("Card name", name) { name = it }
                 Field("Last 4 digits", last4, KeyboardType.Number) { last4 = it.filter { ch -> ch.isDigit() }.take(4) }
                 Field("SMS sender (as in your messages)", sender) { sender = it }
-                if (initial == null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
+                if (initial == null || onSaveBalance != null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
                 Text("Color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ColorPicker(color, { color = it })
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -254,10 +260,14 @@ fun DebitCardDialog(initial: DebitCard?, onDismiss: () -> Unit, onSave: (DebitCa
         },
         confirmButton = {
             TextButton(onClick = {
-                val b = if (initial == null) balance.replace(",", "").toDoubleOrNull() else initial.startBalance
-                if (name.isBlank() || b == null) error = true
-                else onSave(DebitCard(id = initial?.id ?: 0, name = name.trim(), last4 = last4.ifBlank { null }, smsSender = sender.trim().ifBlank { null },
-                    startBalance = b, color = color, autoImport = auto, depositsAdd = dep, sortOrder = initial?.sortOrder ?: 0))
+                val b = balance.replace(",", "").toDoubleOrNull()
+                val needBalance = initial == null || onSaveBalance != null
+                if (name.isBlank() || (needBalance && b == null)) error = true
+                else {
+                    onSave(DebitCard(id = initial?.id ?: 0, name = name.trim(), last4 = last4.ifBlank { null }, smsSender = sender.trim().ifBlank { null },
+                        startBalance = initial?.startBalance ?: b!!, color = color, autoImport = auto, depositsAdd = dep, sortOrder = initial?.sortOrder ?: 0))
+                    if (initial != null && b != null && b != currentBalance) onSaveBalance?.invoke(b)
+                }
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

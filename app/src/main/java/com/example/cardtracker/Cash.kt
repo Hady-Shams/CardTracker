@@ -64,7 +64,7 @@ fun CashPage(
     expenses: List<Expense>, transfers: List<Transfer>, start: Double,
     credits: List<Card>, debits: List<DebitCard>,
     onSetBalance: (Double, Double) -> Unit,
-    onDeposit: () -> Unit, onWithdraw: () -> Unit,
+    onAddExpense: () -> Unit, onDeposit: () -> Unit,
     onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
@@ -76,15 +76,13 @@ fun CashPage(
             rightLabel = "", rightValue = "", ratio = null, footer = "Tap to edit", c1 = C_CASH,
             modifier = Modifier.clickable { edit = true }
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAddExpense, shape = RoundedCornerShape(20.dp)) { Text("+ Expense") }
+            OutlinedButton(onClick = onDeposit, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
+        }
         M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Transactions", fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(onClick = onDeposit, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
-                        OutlinedButton(onClick = onWithdraw, shape = RoundedCornerShape(20.dp)) { Text("- Withdrawal") }
-                    }
-                }
+                Text("Transactions", fontWeight = FontWeight.Bold)
                 data class Line(val date: String, val name: String, val amount: Double, val e: Expense? = null, val t: Transfer? = null)
                 val lines = (expenses.filter { it.type != "DEBIT" }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
                     transfers.filter { it.fromRef == "CASH" || it.toRef == "CASH" }.map { t ->
