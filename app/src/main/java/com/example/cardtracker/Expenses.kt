@@ -383,7 +383,7 @@ fun ExpensesPage(
 }
 
 @Composable
-fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?) {
+fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
     var amount by remember { mutableStateOf(initial?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -422,6 +422,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                 }
                 if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
         },
         confirmButton = {

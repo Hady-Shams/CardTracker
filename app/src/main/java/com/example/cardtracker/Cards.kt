@@ -130,6 +130,85 @@ fun PagerDots(count: Int, current: Int) {
     }
 }
 
+
+/** One row in a Debit/Cash transactions list or an archive section. kind: 0 normal, 1 money in, 2 transfer. */
+data class TxLine(val date: String, val name: String, val amountText: String, val amountNum: Double, val kind: Int, val archived: Boolean, val subSuffix: String = "", val onClick: () -> Unit)
+
+fun monthTitle(key: String): String = runCatching {
+    java.time.YearMonth.parse(key).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))
+}.getOrDefault(key)
+
+@Composable
+fun TxRow(l: TxLine, dim: Boolean = false) {
+    val nameCol = if (dim || l.kind == 2) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val amtCol = when {
+        dim || l.kind == 2 -> MaterialTheme.colorScheme.onSurfaceVariant
+        l.kind == 1 -> C_CASH
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Row(Modifier.fillMaxWidth().clickable { l.onClick() }, horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(1f)) {
+            Text((if (l.kind == 2) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (dim) FontWeight.Normal else FontWeight.SemiBold, color = nameCol)
+            Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
+    }
+}
+
+@Composable
+fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = false, indent: Int = 0, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onToggle() }.padding(start = indent.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (open) "\u25BE " else "\u25B8 ", color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+        Text(title, style = MaterialTheme.typography.titleSmall, color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.weight(1f))
+        if (right.isNotEmpty()) Text(right, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Transactions grouped by calendar month, newest first; the newest month starts open. */
+@Composable
+fun MonthGrouped(lines: List<TxLine>) {
+    val groups = lines.groupBy { it.date.take(7) }.toSortedMap(compareByDescending { it })
+    val toggled = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val firstKey = groups.keys.firstOrNull()
+    groups.forEach { (k, ls) ->
+        val open = toggled[k] ?: (k == firstKey)
+        val net = ls.sumOf { it.amountNum }
+        GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net)) { toggled[k] = !open }
+        if (open) ls.forEach { TxRow(it) }
+    }
+}
+
+/** Collapsible archive: year groups, then month groups inside; rows dimmed. Archiving never changes the math. */
+@Composable
+fun ArchiveSection(lines: List<TxLine>) {
+    if (lines.isEmpty()) return
+    androidx.compose.material3.HorizontalDivider()
+    var open by remember { mutableStateOf(false) }
+    GroupHeader(open, "Archive (${lines.size})", "", sub = true) { open = !open }
+    if (open) {
+        val years = lines.groupBy { it.date.take(4) }.toSortedMap(compareByDescending { it })
+        val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+        val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+        val firstY = years.keys.first()
+        years.forEach { (y, yl) ->
+            val yOpen = yTog[y] ?: (y == firstY)
+            GroupHeader(yOpen, "$y  (${yl.size})", "", sub = true, indent = 12) { yTog[y] = !yOpen }
+            if (yOpen) {
+                val months = yl.groupBy { it.date.take(7) }.toSortedMap(compareByDescending { it })
+                val firstM = months.keys.first()
+                months.forEach { (m, ml) ->
+                    val mOpen = mTog[m] ?: (m == firstM)
+                    GroupHeader(mOpen, monthTitle(m) + "  (${ml.size})", "", sub = true, indent = 24) { mTog[m] = !mOpen }
+                    if (mOpen) ml.forEach { TxRow(it, dim = true) }
+                }
+            }
+        }
+    }
+}
+
 /** Swipeable credit card visuals. Tap opens the full edit screen; Mark paid sits on the card. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -198,27 +277,23 @@ fun DebitPage(
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Transactions", fontWeight = FontWeight.Bold)
-                    data class Line(val date: String, val name: String, val amount: Double, val e: Expense?, val d: DebitDeposit? = null, val t: Transfer? = null)
-                    val lines = (expenses.filter { it.debitCardId == c.id }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
-                        deposits.filter { it.cardId == c.id }.map { Line(it.date, it.label.ifBlank { "Deposit" }, it.amount, null, it) } +
-                        transfers.filter { it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id }.map { t ->
-                            val out = t.fromRef == "D:" + c.id
-                            Line(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, creditCards, cards), if (out) -t.amount else t.amount, null, null, t)
-                        })
-                        .sortedByDescending { it.date }.take(8)
-                    if (lines.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    lines.forEach { l ->
-                        Row(Modifier.fillMaxWidth().clickable { l.e?.let(onOpenExpense); l.d?.let(onEditDeposit); l.t?.let(onEditTransfer) }, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) {
-                                Text((if (l.t != null) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                                    color = if (l.t != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                                Text(l.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Text((if (l.amount > 0) "+" else "") + money(l.amount), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
-                                color = if (l.amount > 0) C_CASH else MaterialTheme.colorScheme.onSurface)
-                        }
+                    val all = mutableListOf<TxLine>()
+                    expenses.filter { it.debitCardId == c.id }.forEach { e ->
+                        all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, e.archived) { onOpenExpense(e) })
                     }
+                    deposits.filter { it.cardId == c.id }.forEach { d ->
+                        all.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, d.archived) { onEditDeposit(d) })
+                    }
+                    transfers.filter { it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id }.forEach { t ->
+                        val out = t.fromRef == "D:" + c.id
+                        all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, creditCards, cards),
+                            (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, t.archived) { onEditTransfer(t) })
+                    }
+                    val active = all.filter { !it.archived }.sortedByDescending { it.date }
+                    val arch = all.filter { it.archived }.sortedByDescending { it.date }
+                    if (active.isEmpty() && arch.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MonthGrouped(active)
+                    ArchiveSection(arch)
                 }
             }
         }
@@ -330,7 +405,7 @@ fun ImportReportDialog(st: ImportStats, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit, onSave: (DebitDeposit) -> Unit, onDelete: (() -> Unit)?) {
+fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit, onSave: (DebitDeposit) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
     var amount by remember { mutableStateOf(initial?.amount?.let { num(it) } ?: "") }
     var label by remember { mutableStateOf(initial?.label ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: java.time.LocalDate.now().toString()) }
@@ -345,6 +420,7 @@ fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit
                 DateField("Date", date, false) { date = it }
                 if (error) Text("Please check the amount", color = MaterialTheme.colorScheme.error)
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete deposit", color = MaterialTheme.colorScheme.error) }
+                if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
         },
         confirmButton = {

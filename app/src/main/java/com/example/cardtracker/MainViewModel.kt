@@ -96,6 +96,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Archives or unarchives a transfer and its linked credit-side purchase rows. */
+    fun setTransferArchived(t: Transfer, archived: Boolean) = viewModelScope.launch {
+        withContext(Dispatchers.IO) {
+            db.withTransaction {
+                db.transferDao().update(t.copy(archived = archived))
+                val all = db.purchaseDao().everything()
+                listOfNotNull(t.purchaseId, t.feePurchaseId).forEach { pid ->
+                    all.firstOrNull { it.id == pid }?.let { p -> db.purchaseDao().updateAll(listOf(p.copy(archived = archived))) }
+                }
+            }
+        }
+    }
+
     fun deleteTransfer(t: Transfer) = viewModelScope.launch {
         withContext(Dispatchers.IO) { db.withTransaction { dropPurchases(t); db.transferDao().delete(t) } }
     }
@@ -256,18 +269,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun savePurchases(list: List<Purchase>) = viewModelScope.launch { db.purchaseDao().updateAll(list) }
 
-    /** Puts back what Mark paid changed. */
+    /** Deletes the newest "Card bill" debit->credit transfer of this card, if any (reverses a Mark paid from debit). */
+    private suspend fun dropBillTransfer(card: Card) {
+        val bill = db.transferDao().all()
+            .filter { it.toRef == "C:" + card.id && it.fromRef.startsWith("D:") && it.note == "Card bill" && it.smsKey == null && it.purchaseId == null }
+            .maxByOrNull { it.id } ?: return
+        db.transferDao().delete(bill)
+    }
+
+    /** Puts back what Mark paid changed, including the debit deduction. */
     fun undoPay(card: Card, items: List<Purchase>) = viewModelScope.launch {
         db.purchaseDao().updateAll(items)
         db.cardDao().update(card)
+        dropBillTransfer(card)
     }
 
-    /** Reverts the most recently paid pay date of a card (Mark unpaid). */
+    /** Reverts the most recently paid pay date of a card (Mark unpaid), including the debit deduction. */
     fun unpayLast(card: Card, purchases: List<Purchase>) = viewModelScope.launch {
         val paid = purchases.filter { it.cardId == card.id && it.paidInstallments > 0 }
         val latest = paid.maxOfOrNull { Calculator.installmentPayDate(card, it, it.paidInstallments - 1) } ?: return@launch
         val back = paid.filter { Calculator.installmentPayDate(card, it, it.paidInstallments - 1) == latest }
         db.purchaseDao().updateAll(back.map { it.copy(paidInstallments = it.paidInstallments - 1) })
+        dropBillTransfer(card)
         message.value = "Marked unpaid: ${back.size} purchase(s) for $latest"
     }
 

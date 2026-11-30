@@ -28,14 +28,14 @@ object Backup {
                 put("smsKey", p.smsKey ?: JSONObject.NULL)
                 put("installmentAmount", p.installmentAmount ?: JSONObject.NULL)
                 put("deletedAt", p.deletedAt ?: JSONObject.NULL)
-                put("refunded", p.refunded); put("flagged", p.flagged); put("manualOrder", p.manualOrder); put("category", p.category ?: JSONObject.NULL); put("isTransfer", p.isTransfer); put("photo", p.photo ?: JSONObject.NULL)
+                put("refunded", p.refunded); put("flagged", p.flagged); put("manualOrder", p.manualOrder); put("category", p.category ?: JSONObject.NULL); put("isTransfer", p.isTransfer); put("photo", p.photo ?: JSONObject.NULL); put("archived", p.archived)
             })
         }
         val ea = JSONArray()
         expenses.forEach { e ->
             ea.put(JSONObject().apply {
                 put("id", e.id); put("amount", e.amount); put("date", e.date); put("merchant", e.merchant)
-                put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL); put("deletedAt", e.deletedAt ?: JSONObject.NULL); put("flagged", e.flagged); put("debitCardId", e.debitCardId ?: JSONObject.NULL); put("photo", e.photo ?: JSONObject.NULL)
+                put("category", e.category); put("type", e.type); put("note", e.note); put("smsKey", e.smsKey ?: JSONObject.NULL); put("deletedAt", e.deletedAt ?: JSONObject.NULL); put("flagged", e.flagged); put("debitCardId", e.debitCardId ?: JSONObject.NULL); put("photo", e.photo ?: JSONObject.NULL); put("archived", e.archived)
             })
         }
         val ra = JSONArray()
@@ -48,10 +48,10 @@ object Backup {
             put("id", d.id); put("name", d.name); put("last4", d.last4 ?: JSONObject.NULL); put("smsSender", d.smsSender ?: JSONObject.NULL)
             put("startBalance", d.startBalance); put("color", d.color); put("autoImport", d.autoImport); put("depositsAdd", d.depositsAdd); put("sortOrder", d.sortOrder) }) } })
         root.put("deposits", JSONArray().also { a -> deposits.forEach { d -> a.put(JSONObject().apply {
-            put("id", d.id); put("cardId", d.cardId); put("amount", d.amount); put("date", d.date); put("label", d.label); put("smsKey", d.smsKey ?: JSONObject.NULL) }) } })
+            put("id", d.id); put("cardId", d.cardId); put("amount", d.amount); put("date", d.date); put("label", d.label); put("smsKey", d.smsKey ?: JSONObject.NULL); put("archived", d.archived) }) } })
         root.put("transfers", JSONArray().also { a -> transfers.forEach { t -> a.put(JSONObject().apply {
             put("id", t.id); put("fromRef", t.fromRef); put("toRef", t.toRef); put("amount", t.amount); put("fee", t.fee); put("date", t.date); put("note", t.note)
-            put("smsKey", t.smsKey ?: JSONObject.NULL); put("purchaseId", t.purchaseId ?: JSONObject.NULL); put("feePurchaseId", t.feePurchaseId ?: JSONObject.NULL) }) } })
+            put("smsKey", t.smsKey ?: JSONObject.NULL); put("purchaseId", t.purchaseId ?: JSONObject.NULL); put("feePurchaseId", t.feePurchaseId ?: JSONObject.NULL); put("archived", t.archived) }) } })
         if (photos != null) root.put("photos", JSONObject().also { o -> photos.forEach { (k, v) -> o.put(k, v) } })
         return root.toString(2)
     }
@@ -88,7 +88,7 @@ object Backup {
                 refunded = o.optDouble("refunded", 0.0),
                 flagged = o.optBoolean("flagged", false), manualOrder = o.optInt("manualOrder", 0),
                 category = if (o.isNull("category")) null else o.optString("category"),
-                isTransfer = o.optBoolean("isTransfer", false), photo = o.str("photo")
+                isTransfer = o.optBoolean("isTransfer", false), photo = o.str("photo"), archived = o.optBoolean("archived", false)
             )
         }
         val ex = if (!root.has("expenses")) emptyList() else (0 until root.getJSONArray("expenses").length()).map { i ->
@@ -100,7 +100,7 @@ object Backup {
                 deletedAt = if (o.isNull("deletedAt") || !o.has("deletedAt")) null else o.getLong("deletedAt"),
                 flagged = o.optBoolean("flagged", false),
                 debitCardId = if (!o.has("debitCardId") || o.isNull("debitCardId")) null else o.getInt("debitCardId"),
-                photo = o.str("photo")
+                photo = o.str("photo"), archived = o.optBoolean("archived", false)
             )
         }
         val rec = if (!root.has("recurring")) emptyList() else root.getJSONArray("recurring").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
@@ -111,10 +111,10 @@ object Backup {
             DebitCard(id = o.getInt("id"), name = o.getString("name"), last4 = o.str("last4"), smsSender = o.str("smsSender"), startBalance = o.optDouble("startBalance", 0.0),
                 color = o.optInt("color", 0xFF2F7BFF.toInt()), autoImport = o.optBoolean("autoImport", true), depositsAdd = o.optBoolean("depositsAdd", true), sortOrder = o.optInt("sortOrder", 0)) } } }
         val dd = if (!root.has("deposits")) emptyList() else root.getJSONArray("deposits").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
-            DebitDeposit(id = o.getInt("id"), cardId = o.getInt("cardId"), amount = o.getDouble("amount"), date = o.getString("date"), label = o.optString("label", ""), smsKey = o.str("smsKey")) } } }
+            DebitDeposit(id = o.getInt("id"), cardId = o.getInt("cardId"), amount = o.getDouble("amount"), date = o.getString("date"), label = o.optString("label", ""), smsKey = o.str("smsKey"), archived = o.optBoolean("archived", false)) } } }
         val tr = if (!root.has("transfers")) emptyList() else root.getJSONArray("transfers").let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
             Transfer(id = o.getInt("id"), fromRef = o.getString("fromRef"), toRef = o.getString("toRef"), amount = o.getDouble("amount"), fee = o.optDouble("fee", 0.0), date = o.getString("date"), note = o.optString("note", ""),
-                smsKey = o.str("smsKey"), purchaseId = if (o.isNull("purchaseId")) null else o.getInt("purchaseId"), feePurchaseId = if (o.isNull("feePurchaseId")) null else o.getInt("feePurchaseId")) } } }
+                smsKey = o.str("smsKey"), purchaseId = if (o.isNull("purchaseId")) null else o.getInt("purchaseId"), feePurchaseId = if (o.isNull("feePurchaseId")) null else o.getInt("feePurchaseId"), archived = o.optBoolean("archived", false)) } } }
         val ph = root.optJSONObject("photos")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
         return Data(cards, ps, ex, rec, inc, root.optJSONObject("settings"), dc, dd, tr, ph)
     }

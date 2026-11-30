@@ -83,25 +83,21 @@ fun CashPage(
         M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Transactions", fontWeight = FontWeight.Bold)
-                data class Line(val date: String, val name: String, val amount: Double, val e: Expense? = null, val t: Transfer? = null)
-                val lines = (expenses.filter { it.type != "DEBIT" }.map { Line(it.date, it.merchant.ifBlank { "No merchant" }, -it.amount, it) } +
-                    transfers.filter { it.fromRef == "CASH" || it.toRef == "CASH" }.map { t ->
-                        val out = t.fromRef == "CASH"
-                        Line(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, credits, debits), if (out) -t.amount else t.amount, null, t)
-                    }).sortedByDescending { it.date }.take(30)
-                if (lines.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                lines.forEach { l ->
-                    Row(Modifier.fillMaxWidth().clickable { l.e?.let(onOpenExpense); l.t?.let(onEditTransfer) }, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column(Modifier.weight(1f)) {
-                            Text((if (l.t != null) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
-                                color = if (l.t != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
-                            Text(l.date + if (l.e?.photo != null) " \u2022 \uD83D\uDCF7" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text((if (l.amount > 0) "+" else "") + money(l.amount), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold,
-                            color = if (l.amount > 0) C_CASH else MaterialTheme.colorScheme.onSurface)
-                    }
+                val all = mutableListOf<TxLine>()
+                expenses.filter { it.type != "DEBIT" }.forEach { e ->
+                    all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, e.archived,
+                        subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "") { onOpenExpense(e) })
                 }
+                transfers.filter { it.fromRef == "CASH" || it.toRef == "CASH" }.forEach { t ->
+                    val out = t.fromRef == "CASH"
+                    all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, credits, debits),
+                        (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, t.archived) { onEditTransfer(t) })
+                }
+                val active = all.filter { !it.archived }.sortedByDescending { it.date }
+                val arch = all.filter { it.archived }.sortedByDescending { it.date }
+                if (active.isEmpty() && arch.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MonthGrouped(active)
+                ArchiveSection(arch)
             }
         }
         Spacer(Modifier.height(80.dp))
@@ -110,7 +106,7 @@ fun CashPage(
 
 /** Deposit into cash from outside, or withdrawal of cash to outside. */
 @Composable
-fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?) {
+fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
     var amount by remember { mutableStateOf(initial?.amount?.let { numT(it) } ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -125,6 +121,7 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
                 DateField("Date", date, false) { date = it }
                 if (error) Text("Please check the amount", color = MaterialTheme.colorScheme.error)
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
         },
         confirmButton = {
@@ -141,7 +138,7 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
 @Composable
 fun TransferDialog(
     initial: Transfer?, presetFrom: String?, credits: List<Card>, debits: List<DebitCard>,
-    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?
+    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null
 ) {
     val fawry = debits.firstOrNull { it.last4 == "0297" } ?: debits.firstOrNull { it.name.contains("fawry", true) } ?: debits.firstOrNull()
     val fromOptions = credits.map { "C:" + it.id } + debits.map { "D:" + it.id } + listOf("CASH")
@@ -195,6 +192,7 @@ fun TransferDialog(
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (onToExpense != null) TextButton(onClick = onToExpense) { Text("Convert to expense") }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
         },
         confirmButton = {

@@ -499,9 +499,11 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         if (kind == 0) TransferDialog(t, preset, cards, debitCards, onDismiss = done,
             onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
-            onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null)
+            onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null,
+            onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)
         else CashMoveDialog(t, kind == 1, onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
-            onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null)
+            onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
+            onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)
     }
     if (showDebitDialog) {
         val cur = editingDebit
@@ -513,7 +515,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     depositTarget?.let { (c, d) ->
         DepositDialog(c, d, onDismiss = { depositTarget = null }, onSave = { vm.saveDeposit(it); depositTarget = null },
-            onDelete = if (d != null) { { vm.deleteDeposit(d); depositTarget = null } } else null)
+            onDelete = if (d != null) { { vm.deleteDeposit(d); depositTarget = null } } else null,
+            onArchive = if (d != null) ({ vm.saveDeposit(d.copy(archived = !d.archived)); depositTarget = null }) else null)
     }
     if (showDebitImport) DebitImportDialog(debitCards, debitImportFor, onImport = { c, d -> showDebitImport = false; vm.importDebit(c, d) }, onDismiss = { showDebitImport = false })
     report?.let { ImportReportDialog(it) { vm.report.value = null } }
@@ -533,6 +536,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         PurchaseDialog(
             card = card,
             initial = p,
+            onArchive = if (p != null) ({ vm.savePurchases(listOf(p.copy(archived = !p.archived))); purchaseTarget = null }) else null,
             today = today,
             onDismiss = { purchaseTarget = null },
             onSave = { vm.savePurchase(it); purchaseTarget = null },
@@ -572,6 +576,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     expenseTarget?.let { (e, type) ->
         ExpenseDialog(
             initial = e, defaultType = type, presetDebitId = expensePresetDebit, debitCards = debitCards,
+            onArchive = if (e != null) ({ vm.saveExpense(e.copy(archived = !e.archived)); expenseTarget = null; expensePresetDebit = null }) else null,
             onDismiss = { expenseTarget = null; expensePresetDebit = null },
             onSave = { vm.saveExpense(it); expenseTarget = null; expensePresetDebit = null },
             onDelete = if (e != null) {
@@ -695,8 +700,10 @@ fun CreditTransactionsCard(
                     }
                 }
             }
-            if (purchases.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val groups = Calculator.groupPurchases(s.card, purchases)
+            val active = purchases.filter { !it.archived }
+            val archived = purchases.filter { it.archived }
+            if (active.isEmpty() && archived.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val groups = Calculator.groupPurchases(s.card, active)
             val toggled = remember { mutableStateMapOf<String, Boolean>() }
             val firstOpen = groups.firstOrNull { !it.allPaid }?.key
             groups.forEach { g ->
@@ -754,6 +761,9 @@ fun CreditTransactionsCard(
                     }
                 }
             }
+            ArchiveSection(archived.sortedByDescending { it.purchaseDate }.map { p ->
+                TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, money(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true) { onEditPurchase(p) }
+            })
         }
     }
 }
@@ -1051,7 +1061,8 @@ fun PurchaseDialog(
     today: LocalDate,
     onDismiss: () -> Unit,
     onSave: (Purchase) -> Unit,
-    onDelete: (() -> Unit)?
+    onDelete: (() -> Unit)?,
+    onArchive: (() -> Unit)? = null
 ) {
     var amount by remember { mutableStateOf(initial?.amount?.toString() ?: "") }
     var purchaseDate by remember { mutableStateOf(initial?.purchaseDate ?: today.toString()) }
@@ -1109,6 +1120,11 @@ fun PurchaseDialog(
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text("Move to Trash", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (onArchive != null) {
+                    TextButton(onClick = onArchive) {
+                        Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
