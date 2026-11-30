@@ -114,6 +114,11 @@ object Calculator {
     }
 
     data class MonthRow(val date: LocalDate, val amount: Double, val paid: Boolean)
+
+    /** Effective order key of a purchase: manual drag rank when set, else date + same-day order. */
+    fun pEff(p: Purchase): Double = if (p.rank != 0.0) p.rank else runCatching {
+        LocalDate.parse(p.purchaseDate).toEpochDay().toDouble() + p.manualOrder * 1e-3 + p.id * 1e-7
+    }.getOrDefault(0.0)
     data class Entry(val p: Purchase, val k: Int, val amount: Double, val paid: Boolean)
     data class Group(val key: String, val title: String, val entries: List<Entry>, val allPaid: Boolean)
 
@@ -148,7 +153,7 @@ object Calculator {
             }
         }
         return entries.groupBy { installmentPayDate(card, it.p, it.k) }.toSortedMap().map { (d, list) ->
-            val items = list.sortedWith(compareBy({ it.p.purchaseDate }, { it.p.manualOrder }, { it.p.id }))
+            val items = list.sortedWith(compareBy({ pEff(it.p) }, { it.p.id }, { it.k }))
             val total = items.sumOf { it.amount }
             val left = items.filter { !it.paid }.sumOf { it.amount }
             val f = { x: Double -> String.format(java.util.Locale.US, "%,.2f", x) }

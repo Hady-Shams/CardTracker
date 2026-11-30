@@ -119,12 +119,25 @@ fun CategoriesScreen(
                                 Text(money(v).substringBefore('.'), fontWeight = FontWeight.Bold, modifier = Modifier.clickable { open = c; renameText = c })
                                 Text("  >", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { open = c; renameText = c })
                             }
-                            if (picking) Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CAT_COLORS.forEach { col ->
-                                    Box(Modifier.size(28.dp).background(col, RoundedCornerShape(14.dp)).clickable {
-                                        Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col.toArgb()))
-                                        picking = false; rev++
-                                    })
+                            if (picking) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                var wheel by remember(c) { mutableStateOf(false) }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    CAT_COLORS.forEach { col ->
+                                        Box(Modifier.size(28.dp).background(col, RoundedCornerShape(14.dp)).clickable {
+                                            Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col.toArgb()))
+                                            picking = false; rev++
+                                        })
+                                    }
+                                    Box(
+                                        Modifier.size(28.dp).background(
+                                            androidx.compose.ui.graphics.Brush.sweepGradient(
+                                                listOf(Color(0xFFFF5A5A), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFF2F7BFF), Color(0xFFB06AD8), Color(0xFFFF5A5A))
+                                            ), RoundedCornerShape(14.dp)
+                                        ).clickable { wheel = !wheel }
+                                    )
+                                }
+                                if (wheel) ColorPicker(catColor(ctx, c, cats).toArgb()) { col ->
+                                    Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col)); rev++
                                 }
                             }
                         }

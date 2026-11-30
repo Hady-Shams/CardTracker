@@ -40,6 +40,8 @@ object Prefs {
     }
     fun setShopGroups(c: Context, m: Map<String, String>) =
         p(c).edit().putString("shopGroups", org.json.JSONObject(m).toString()).apply()
+    fun sortNewest(c: Context): Boolean = p(c).getBoolean("sort_newest", true)
+    fun setSortNewest(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest", v).apply()
     fun dark(c: Context): Boolean = p(c).getBoolean("dark", true)
     fun setDark(c: Context, v: Boolean) = p(c).edit().putBoolean("dark", v).apply()
 

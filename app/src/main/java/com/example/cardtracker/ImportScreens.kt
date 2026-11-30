@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -79,7 +80,12 @@ fun ImportDialog(
         }
     }
     var filter by remember { mutableStateOf("") }
-    var days by remember { mutableStateOf(30) }
+    var periodMode by remember { mutableStateOf(0) }
+    var nDays by remember { mutableStateOf("30") }
+    var fromDate by remember { mutableStateOf("") }
+    fun dmy(t: String): java.time.LocalDate? = runCatching { java.time.LocalDate.parse(t.trim(), java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy")) }.getOrNull()
+    val days: Int? = if (periodMode == 0) nDays.toIntOrNull()?.takeIf { it in 1..3650 }
+    else dmy(fromDate)?.let { (java.time.temporal.ChronoUnit.DAYS.between(it, java.time.LocalDate.now()) + 1).toInt().takeIf { d -> d in 1..3650 } }
     val shown = senders.filter {
         filter.isBlank() || it.address.contains(filter, true) || it.lastBody.contains(filter, true)
     }
@@ -138,15 +144,21 @@ fun ImportDialog(
                     }
                 }
 
-                Text("Import messages from the last", style = MaterialTheme.typography.labelMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(30, 60, 90).forEach { d ->
-                        FilterChip(selected = days == d, onClick = { days = d }, label = { Text("$d days") })
-                    }
+                Text("Period to import", style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = periodMode == 0, onClick = { periodMode = 0 }, label = { Text("Last") })
+                    OutlinedTextField(value = nDays, onValueChange = { nDays = it.filter { ch -> ch.isDigit() }.take(4) }, singleLine = true, modifier = Modifier.width(76.dp))
+                    Text("days")
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = periodMode == 1, onClick = { periodMode = 1 }, label = { Text("From date") })
+                    OutlinedTextField(value = fromDate, onValueChange = { fromDate = it.take(10) }, singleLine = true,
+                        placeholder = { Text("01-02-2026") }, modifier = Modifier.width(130.dp))
+                    Text(if (periodMode == 0 || days != null) "" else "use day-month-year", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
-                    Button(onClick = { onConfirm(mapping.toMap(), days) }, enabled = cards.isNotEmpty()) {
+                    Button(onClick = { days?.let { onConfirm(mapping.toMap(), it) } }, enabled = cards.isNotEmpty() && days != null) {
                         Text("Save & import")
                     }
                 }

@@ -69,7 +69,8 @@ data class Purchase(
     val category: String? = null,                                  // null/blank = automatic
     @ColumnInfo(defaultValue = "0") val isTransfer: Boolean = false,  // money moved to another account: owed, but not spending
     val photo: String? = null,                                      // file name of the attached photo
-    @ColumnInfo(defaultValue = "0") val archived: Boolean = false   // hidden in the Archive section
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,  // hidden in the Archive
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
 )
 
 // ---------- DAOs ----------
@@ -161,7 +162,8 @@ data class Expense(
     @ColumnInfo(defaultValue = "0") val flagged: Boolean = false,  // marked red by the user
     val debitCardId: Int? = null,   // which debit card paid (debit expenses only)
     val photo: String? = null,      // file name of the attached photo
-    @ColumnInfo(defaultValue = "0") val archived: Boolean = false
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
 )
 
 @Entity(tableName = "debit_cards")
@@ -185,7 +187,8 @@ data class DebitDeposit(
     val date: String,
     val label: String = "",
     val smsKey: String? = null,
-    @ColumnInfo(defaultValue = "0") val archived: Boolean = false
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
 )
 
 /** Money moved between accounts. Refs: "C:<cardId>" credit, "D:<cardId>" debit, "CASH", "EXT" (outside the app). */
@@ -201,7 +204,8 @@ data class Transfer(
     val smsKey: String? = null,
     val purchaseId: Int? = null,     // credit side: the purchase row that raised the owed amount
     val feePurchaseId: Int? = null,
-    @ColumnInfo(defaultValue = "0") val archived: Boolean = false
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
 )
 
 @Dao
@@ -375,6 +379,15 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
     }
 }
 
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE purchases ADD COLUMN rank REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN rank REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE debit_deposits ADD COLUMN rank REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE transfers ADD COLUMN rank REAL NOT NULL DEFAULT 0")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -382,7 +395,7 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class], version = 12, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class], version = 13, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun purchaseDao(): PurchaseDao
@@ -401,7 +414,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13).build().also { INSTANCE = it }
             }
     }
 }

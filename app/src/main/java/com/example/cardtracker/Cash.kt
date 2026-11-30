@@ -65,7 +65,9 @@ fun CashPage(
     credits: List<Card>, debits: List<DebitCard>,
     onSetBalance: (Double, Double) -> Unit,
     onAddExpense: () -> Unit, onDeposit: () -> Unit,
-    onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit
+    onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit,
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
+    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> }
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
     var edit by remember { mutableStateOf(false) }
@@ -82,22 +84,25 @@ fun CashPage(
         }
         M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Transactions", fontWeight = FontWeight.Bold)
-                val all = mutableListOf<TxLine>()
-                expenses.filter { it.type != "DEBIT" }.forEach { e ->
-                    all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, e.archived,
-                        subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "") { onOpenExpense(e) })
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Transactions", fontWeight = FontWeight.Bold)
+                    TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
                 }
-                transfers.filter { it.fromRef == "CASH" || it.toRef == "CASH" }.forEach { t ->
+                val all = mutableListOf<TxLine>()
+                expenses.filter { it.type != "DEBIT" && !it.archived }.forEach { e ->
+                    all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, false,
+                        subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "", key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, flagged = e.flagged,
+                        onArchive = { onLineAction('E', e.id, "archive") }, onTrash = { onLineAction('E', e.id, "trash") }, onFlag = { onLineAction('E', e.id, "flag") }) { onOpenExpense(e) })
+                }
+                transfers.filter { (it.fromRef == "CASH" || it.toRef == "CASH") && !it.archived }.forEach { t ->
                     val out = t.fromRef == "CASH"
                     all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, credits, debits),
-                        (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, t.archived) { onEditTransfer(t) })
+                        (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, false,
+                        key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
+                        onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                 }
-                val active = all.filter { !it.archived }.sortedByDescending { it.date }
-                val arch = all.filter { it.archived }.sortedByDescending { it.date }
-                if (active.isEmpty() && arch.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MonthGrouped(active)
-                ArchiveSection(arch)
+                if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MonthGrouped(all, sortNewest, onRank)
             }
         }
         Spacer(Modifier.height(80.dp))

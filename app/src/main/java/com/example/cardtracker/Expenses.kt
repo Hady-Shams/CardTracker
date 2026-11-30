@@ -67,7 +67,14 @@ val C_CASH = Color(0xFF4CC9A0)
 internal fun ymOf(d: String): YearMonth? = runCatching { YearMonth.from(LocalDate.parse(d)) }.getOrNull()
 
 /** One line in the combined list. */
-data class Tx(val title: String, val type: String, val date: String, val amount: Double, val category: String, val purchase: Purchase?, val expense: Expense?)
+data class Tx(val title: String, val type: String, val date: String, val amount: Double, val category: String, val purchase: Purchase?, val expense: Expense?) {
+    /** Effective order key: manual drag rank when set, else date + tiebreak. */
+    fun eff(): Double = purchase?.let { Calculator.pEff(it) } ?: expense?.let { e ->
+        if (e.rank != 0.0) e.rank else runCatching { LocalDate.parse(e.date).toEpochDay().toDouble() + e.id * 1e-7 }.getOrDefault(0.0)
+    } ?: 0.0
+    fun hasPhoto(): Boolean = purchase?.photo != null || expense?.photo != null
+    fun isArchived(): Boolean = purchase?.archived == true || expense?.archived == true
+}
 
 @Composable
 fun CategoryPicker(selected: String?, onSelect: (String?) -> Unit) {
@@ -106,7 +113,9 @@ fun ExpensesPage(
     recurring: List<Recurring> = emptyList(),
     income: List<Income> = emptyList(),
     onSaveIncome: (Income) -> Unit = {},
-    onDeleteIncome: (Income) -> Unit = {}
+    onDeleteIncome: (Income) -> Unit = {},
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
+    onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> }
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var ym by remember { mutableStateOf(YearMonth.now()) }
@@ -141,7 +150,7 @@ fun ExpensesPage(
         expenses.filter { e -> e.merchant.lowercase().contains(q) || e.category.lowercase().contains(q) || e.note.lowercase().contains(q) || money(e.amount).contains(q) || e.amount.toString().contains(q) }
             .map { e -> Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e) }
         ).sortedByDescending { it.date }
-    val shown = pool.filter { filter == "ALL" || it.type == filter }
+    val shown = pool.filter { (filter == "ALL" || it.type == filter) && !it.isArchived() }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -280,7 +289,8 @@ fun ExpensesPage(
         // list
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(if (searching) "Search results (${shown.size})" else if (filter == "ALL") "All transactions" else "${filter.lowercase().replaceFirstChar { it.uppercase() }} transactions", fontWeight = FontWeight.Bold)
-            Row {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
                 if (filter != "ALL") TextButton(onClick = { filter = "ALL" }) { Text("Show all") }
                 val dayKeys = shown.map { it.date }.distinct()
                 if (dayKeys.size > 1) TextButton(onClick = { collapsed = if (collapsed.size >= dayKeys.size) emptySet() else dayKeys.toSet() }) {
@@ -333,9 +343,11 @@ fun ExpensesPage(
             }
         }
         // timeline grouped by day
-        val days = shown.groupBy { it.date }.toSortedMap(compareByDescending { it })
+        val days0 = shown.groupBy { it.date }
+        val dayKeys = days0.keys.sorted().let { if (sortNewest) it.reversed() else it }
         val lineCol = MaterialTheme.colorScheme.outlineVariant
-        days.entries.forEach { (date, txs) ->
+        dayKeys.forEach { date ->
+            val txs = days0[date]!!.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
             val label = runCatching {
                 val d = LocalDate.parse(date)
                 "${d.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${d.dayOfMonth} ${d.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }}"
@@ -351,26 +363,36 @@ fun ExpensesPage(
                         Text((if (open) "\u25BE  " else "\u25B8  ") + label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                         Text(money(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (open) txs.forEach { tx ->
+                    if (open) txs.forEachIndexed { txIdx, tx ->
                         val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
                         val flagged = tx.purchase?.flagged == true || tx.expense?.flagged == true
-                        SwipeTxRow(
-                            flagged = flagged,
-                            onClick = {
-                                if (tx.expense != null) onEditExpense(tx.expense)
-                                else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
-                            },
-                            onTrash = { if (tx.expense != null) onTrashExpense(tx.expense) else tx.purchase?.let(onTrashPurchase) },
-                            onFlag = { if (tx.expense != null) onFlagExpense(tx.expense) else tx.purchase?.let(onFlagPurchase) }
-                        ) {
-                            Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
-                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                Text(tx.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text(tx.type.lowercase().replaceFirstChar { it.uppercase() } + if (tx.category.isNotBlank()) " | ${tx.category}" else "",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ReorderBox(onStep = { d ->
+                            val j = txIdx + d
+                            if (j in txs.indices) {
+                                val r = movedRank(txs.map { it.eff() }, txIdx, j, sortNewest)
+                                tx.purchase?.let { onRankPurchase(it, r) } ?: tx.expense?.let { onRankExpense(it, r) }
                             }
-                            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                            Text(money(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                        }) {
+                            SwipeTxRow(
+                                flagged = flagged,
+                                onClick = {
+                                    if (tx.expense != null) onEditExpense(tx.expense)
+                                    else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
+                                },
+                                onTrash = { if (tx.expense != null) onTrashExpense(tx.expense) else tx.purchase?.let(onTrashPurchase) },
+                                onFlag = { if (tx.expense != null) onFlagExpense(tx.expense) else tx.purchase?.let(onFlagPurchase) }
+                            ) {
+                                Box(Modifier.size(10.dp).background(tcol, RoundedCornerShape(5.dp)))
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(tx.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(
+                                        tx.type.lowercase().replaceFirstChar { it.uppercase() } + (if (tx.category.isNotBlank()) " | ${tx.category}" else "") + (if (tx.hasPhoto()) " | \uD83D\uDCF7" else ""),
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                                Text(money(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }

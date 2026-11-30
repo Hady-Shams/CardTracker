@@ -215,6 +215,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var showMarked by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var showCal by remember { mutableStateOf(false) }
+    var showArchive by remember { mutableStateOf(false) }
+    var sortNewest by remember { mutableStateOf(Prefs.sortNewest(ctx)) }
+    fun toggleSort() { sortNewest = !sortNewest; Prefs.setSortNewest(ctx, sortNewest) }
     var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
     androidx.activity.compose.BackHandler(enabled = tab != 0) { if (showCal) showCal = false else tab = 0 }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
@@ -239,12 +242,103 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         message?.let { snackbar.showSnackbar(it); vm.message.value = null }
     }
 
+    val lineAction: (Char, Int, String) -> Unit = { kind, id, action ->
+        when (kind) {
+            'E' -> expenses.firstOrNull { it.id == id }?.let { e ->
+                when (action) {
+                    "archive" -> vm.saveExpense(e.copy(archived = !e.archived))
+                    "trash" -> vm.trashExpense(e)
+                    "flag" -> vm.flagExpense(e)
+                }
+            }
+            'D' -> deposits.firstOrNull { it.id == id }?.let { d ->
+                when (action) {
+                    "archive" -> vm.saveDeposit(d.copy(archived = !d.archived))
+                    "trash" -> vm.deleteDeposit(d)
+                }
+            }
+            'T' -> transfers.firstOrNull { it.id == id }?.let { t ->
+                when (action) {
+                    "archive" -> vm.setTransferArchived(t, !t.archived)
+                    "trash" -> vm.deleteTransfer(t)
+                }
+            }
+            'P' -> purchases.firstOrNull { it.id == id }?.let { p ->
+                when (action) {
+                    "archive" -> vm.savePurchases(listOf(p.copy(archived = !p.archived)))
+                    "trash" -> vm.trashPurchase(p)
+                    "flag" -> vm.savePurchases(listOf(p.copy(flagged = !p.flagged)))
+                }
+            }
+        }
+    }
+    val lineRank: (TxLine, Double) -> Unit = { l, r ->
+        val id = l.key.drop(1).toIntOrNull()
+        if (id != null) when (l.key.firstOrNull()) {
+            'E' -> expenses.firstOrNull { it.id == id }?.let { vm.setExpenseRank(it, r) }
+            'D' -> deposits.firstOrNull { it.id == id }?.let { vm.setDepositRank(it, r) }
+            'T' -> transfers.firstOrNull { it.id == id }?.let { vm.setTransferRank(it, r) }
+            'P' -> purchases.firstOrNull { it.id == id }?.let { vm.setPurchaseRank(it, r) }
+        }
+    }
+    val archiveLines: List<TxLine> = when (cardsMode) {
+        0 -> purchases.filter { it.archived }.map { p ->
+            val c = cards.firstOrNull { it.id == p.cardId }
+            TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, money(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true,
+                key = "P" + p.id, rank = p.rank, tie = p.manualOrder * 1e-3 + p.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
+                onArchive = { vm.savePurchases(listOf(p.copy(archived = false))) }, onTrash = { vm.trashPurchase(p) }) {
+                if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) } else c?.let { purchaseTarget = it to p }
+            }
+        }
+        1 -> {
+            val ls = mutableListOf<TxLine>()
+            expenses.filter { it.archived && it.type == "DEBIT" }.forEach { e ->
+                val c = debitCards.firstOrNull { it.id == e.debitCardId }
+                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, true,
+                    key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
+                    onArchive = { vm.saveExpense(e.copy(archived = false)) }, onTrash = { vm.trashExpense(e) }) { expenseTarget = e to e.type })
+            }
+            deposits.filter { it.archived }.forEach { d ->
+                val c = debitCards.firstOrNull { it.id == d.cardId }
+                ls.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, true,
+                    key = "D" + d.id, rank = d.rank, tie = d.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
+                    onArchive = { vm.saveDeposit(d.copy(archived = false)) }, onTrash = { vm.deleteDeposit(d) }) { c?.let { depositTarget = it to d } })
+            }
+            transfers.filter { it.archived && (it.fromRef.startsWith("D:") || it.toRef.startsWith("D:")) }.forEach { t ->
+                val out = t.fromRef.startsWith("D:")
+                val dc = debitCards.firstOrNull { "D:" + it.id == (if (out) t.fromRef else t.toRef) }
+                ls.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, cards, debitCards),
+                    (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, true,
+                    key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7, chip = dc?.name ?: "", chipColor = dc?.color ?: 0,
+                    onArchive = { vm.setTransferArchived(t, false) }, onTrash = { vm.deleteTransfer(t) }) { transferTarget = Triple(t, null, 0) })
+            }
+            ls
+        }
+        else -> {
+            val ls = mutableListOf<TxLine>()
+            expenses.filter { it.archived && it.type != "DEBIT" }.forEach { e ->
+                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, true,
+                    key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7,
+                    onArchive = { vm.saveExpense(e.copy(archived = false)) }, onTrash = { vm.trashExpense(e) }) { expenseTarget = e to e.type })
+            }
+            transfers.filter { it.archived && (it.fromRef == "CASH" || it.toRef == "CASH") }.forEach { t ->
+                val out = t.fromRef == "CASH"
+                ls.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, cards, debitCards),
+                    (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, true,
+                    key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
+                    onArchive = { vm.setTransferArchived(t, false) }, onTrash = { vm.deleteTransfer(t) }) { transferTarget = Triple(t, null, 0) })
+            }
+            ls
+        }
+    }
+    val archiveCount = archiveLines.size
+
     Scaffold(
         bottomBar = {
             androidx.compose.material3.NavigationBar {
                 listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Insights" to "\uD83D\uDCCA", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
-                        selected = tab == i, onClick = { tab = i; if (i != 1) showCal = false },
+                        selected = tab == i, onClick = { tab = i; if (i != 1) { showCal = false; showArchive = false } },
                         icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
                     )
                 }
@@ -255,6 +349,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
                     var topMenu by remember { mutableStateOf(false) }
+                    if (cardsMode == 0) TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
                     Box {
                         TextButton(onClick = { topMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                         DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
@@ -264,7 +359,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 else if (cardsMode == 1) { debitImportFor = debitCards.getOrNull(debitSel); showDebitImport = true }
                                 else vm.openImport()
                             })
-                            if (cardsMode == 0) DropdownMenuItem(text = { Text(if (showCal) "Cards" else "Calendar") }, onClick = { topMenu = false; showCal = !showCal })
+                            DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
                         }
                     }
@@ -274,15 +369,19 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         snackbarHost = { SnackbarHost(snackbar) },
         floatingActionButton = {
-            if (tab == 1 && !showCal && cardsMode != 2) ExtendedFloatingActionButton(onClick = {
+            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(onClick = {
                 if (cardsMode == 0) { editingCard = null; showCardDialog = true }
                 else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
         }
     ) { pad ->
-        if (tab != 1 || showCal) {
+        if (tab != 1 || showCal || showArchive) {
             Box(Modifier.fillMaxSize().padding(pad)) {
-                when (if (tab == 1) 10 else tab) {
+                when (if (tab == 1) (if (showArchive) 11 else 10) else tab) {
+                    11 -> ArchivePage(
+                        when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; else -> "Cash archive" },
+                        archiveLines, onBack = { showArchive = false }
+                    )
                     0 -> ExpensesPage(
                         cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
                         onAdd = { expenseTarget = null to it },
@@ -316,7 +415,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onRenameCategory = { o, n -> vm.renameCategory(o, n) },
                         onRemoveCategory = { vm.removeCategory(it) },
                         recurring = recurringList, income = incomeList,
-                        onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) }
+                        onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
+                        sortNewest = sortNewest, onToggleSort = ::toggleSort,
+                        onRankPurchase = { p, r -> vm.setPurchaseRank(p, r) }, onRankExpense = { e, r -> vm.setExpenseRank(e, r) }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, spendPurchases, expenses) {}
@@ -381,7 +482,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onOpenExpense = { expenseTarget = it to it.type },
                     onAddExpense = { c -> expensePresetDebit = c.id; expenseTarget = null to "DEBIT" },
                     onAddDeposit = { depositTarget = it to null },
-                    onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } }
+                    onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank
                 )
             }
             if (cardsMode == 2) item(key = "cashpage") {
@@ -391,7 +493,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onAddExpense = { expenseTarget = null to "CASH" },
                     onDeposit = { transferTarget = Triple(null, null, 1) },
                     onOpenExpense = { expenseTarget = it to it.type },
-                    onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) }
+                    onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank
                 )
             }
             if (false && cardsMode == 0 && selCredit != null) item(key = "totals") {
@@ -456,7 +559,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     },
                     onSavePurchases = { vm.savePurchases(it) },
                     onUnpay = { vm.unpayLast(s.card, purchases) },
-                    onResetOwed = { vm.setOwed(s.card, null) }
+                    onResetOwed = { vm.setOwed(s.card, null) },
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort
                 )
             }
         }
@@ -679,7 +783,8 @@ fun CreditTransactionsCard(
     onTrashPurchase: (Purchase) -> Unit,
     onSavePurchases: (List<Purchase>) -> Unit,
     onUnpay: () -> Unit,
-    onResetOwed: () -> Unit
+    onResetOwed: () -> Unit,
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {}
 ) {
     M3Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -687,8 +792,10 @@ fun CreditTransactionsCard(
             var showMonths by remember { mutableStateOf(false) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Transactions", fontWeight = FontWeight.Bold)
-                Box {
-                    TextButton(onClick = { txMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                    Box {
+                        TextButton(onClick = { txMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
                     DropdownMenu(expanded = txMenu, onDismissRequest = { txMenu = false }) {
                         if (purchases.any { it.paidInstallments > 0 }) {
                             DropdownMenuItem(text = { Text("Mark unpaid") }, onClick = { txMenu = false; onUnpay() })
@@ -698,12 +805,13 @@ fun CreditTransactionsCard(
                             DropdownMenuItem(text = { Text("Reset owed to default (${money(s.owedDefault)})") }, onClick = { txMenu = false; onResetOwed() })
                         }
                     }
+                    }
                 }
             }
             val active = purchases.filter { !it.archived }
-            val archived = purchases.filter { it.archived }
-            if (active.isEmpty() && archived.isEmpty()) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val groups = Calculator.groupPurchases(s.card, active)
+            if (active.isEmpty() && purchases.none { it.archived }) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val groupsAll = Calculator.groupPurchases(s.card, active)
+            val groups = if (sortNewest) groupsAll.reversed() else groupsAll
             val toggled = remember { mutableStateMapOf<String, Boolean>() }
             val firstOpen = groups.firstOrNull { !it.allPaid }?.key
             groups.forEach { g ->
@@ -715,21 +823,27 @@ fun CreditTransactionsCard(
                     Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
                     Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                if (open) g.entries.forEach { e ->
+                val es = if (sortNewest) g.entries.reversed() else g.entries
+                val plist = es.map { it.p }.distinct()
+                if (open) es.forEach { e ->
                     val p = e.p
-                    val sameDay = g.entries.filter { it.p.purchaseDate == p.purchaseDate }
-                    fun move(delta: Int) {
-                        val idx = sameDay.indexOfFirst { it.p.id == p.id }
-                        val to = idx + delta
-                        if (to !in sameDay.indices) return
-                        val order = sameDay.map { it.p }.toMutableList()
-                        order.add(to, order.removeAt(idx))
-                        onSavePurchases(order.mapIndexed { n, q -> q.copy(manualOrder = n) })
-                    }
                     key(p.id, e.k) {
                         PurchaseRow(e, onEditPurchase, onTrashPurchase,
                             onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
-                            canMove = sameDay.size > 1, onUp = { move(-1) }, onDown = { move(1) })
+                            onArchive = { onSavePurchases(listOf(p.copy(archived = true))) },
+                            onStep = { d ->
+                                val i = plist.indexOfFirst { it.id == p.id }
+                                val j = i + d
+                                if (i >= 0 && j in plist.indices) {
+                                    val a = plist[i]
+                                    val b = plist[j]
+                                    if (a.purchaseDate == b.purchaseDate && a.rank == 0.0 && b.rank == 0.0) {
+                                        onSavePurchases(listOf(a.copy(manualOrder = b.manualOrder), b.copy(manualOrder = a.manualOrder)))
+                                    } else {
+                                        onSavePurchases(listOf(p.copy(rank = movedRank(plist.map { Calculator.pEff(it) }, i, j, sortNewest))))
+                                    }
+                                }
+                            })
                     }
                 }
             }
@@ -761,9 +875,6 @@ fun CreditTransactionsCard(
                     }
                 }
             }
-            ArchiveSection(archived.sortedByDescending { it.purchaseDate }.map { p ->
-                TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, money(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true) { onEditPurchase(p) }
-            })
         }
     }
 }
@@ -771,97 +882,67 @@ fun CreditTransactionsCard(
 @Composable
 fun PurchaseRow(
     e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
-    onFlag: () -> Unit, canMove: Boolean, onUp: () -> Unit, onDown: () -> Unit
+    onFlag: () -> Unit, onArchive: () -> Unit, onStep: (Int) -> Unit
 ) {
     val p = e.p
-    var off by remember { mutableStateOf(0f) }
-    var w by remember { mutableStateOf(1) }
-    HorizontalDivider()
-    Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
-        if (off != 0f) {
-            Row(
-                Modifier.matchParentSize().background(
-                    if (off < 0) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.tertiaryContainer
-                ).padding(horizontal = 16.dp),
-                horizontalArrangement = if (off < 0) Arrangement.End else Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically
+    ReorderBox(onStep = onStep) {
+        Column {
+            HorizontalDivider()
+            SwipeActionBox(
+                flagged = p.flagged,
+                onArchive = onArchive, onTrash = { onTrash(p) }, onFlag = onFlag, onClick = { onEdit(p) }
             ) {
-                val ready = kotlin.math.abs(off) > w * 0.55f
-                Text(
-                    (if (off < 0) "Move to Trash" else if (p.flagged) "Remove mark" else "Mark") + if (ready) "  - release" else "  - keep dragging",
-                    color = if (off < 0) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onTertiaryContainer
-                )
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth()
-                .alpha(if (e.paid) 0.6f else 1f)
-                .offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }
-                .pointerInput(p.id, p.flagged) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = {
-                            if (off < -w * 0.55f) onTrash(p) else if (off > w * 0.55f) onFlag()
-                            off = 0f
-                        },
-                        onDragCancel = { off = 0f },
-                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
-                    )
+                Row(
+                    Modifier.weight(1f).alpha(if (e.paid) 0.6f else 1f)
+                        .background(if (p.flagged) FLAG_RED.copy(alpha = 0.14f) else Color.Transparent)
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (p.flagged) {
+                        Box(Modifier.width(5.dp).height(28.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)))
+                        androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
+                    } else androidx.compose.foundation.layout.Spacer(Modifier.width(15.dp))
+                    Column(Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (p.isTransfer) Text("\u2194 ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            if (p.refunded >= p.amount && p.amount > 0) Text("  REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            else if (p.refunded > 0) Text("  PARTLY REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            buildString {
+                                append(p.purchaseDate)
+                                if (p.settlementDate != null) append(" \u2022 settles ${p.settlementDate}")
+                                if (p.months > 1) append(" \u2022 installment ${e.k + 1}/${p.months}")
+                                append(if (e.paid) " \u2022 PAID" else " \u2022 unpaid")
+                                if (p.months > 1) append(" \u2022 total ${money(p.amount - p.refunded)}")
+                                if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
+                                if (!p.category.isNullOrBlank()) append(" \u2022 ${p.category}")
+                                if (p.smsKey != null) append(" \u2022 SMS")
+                                if (p.photo != null) append(" \u2022 \uD83D\uDCF7")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (p.delayReason != null) {
+                            Text("Notes: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Column(Modifier.padding(start = 8.dp, end = 4.dp), horizontalAlignment = Alignment.End) {
+                        Text(money(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        if (p.refunded > 0 && p.months <= 1) Text(
+                            "was ${money(p.amount)}", style = MaterialTheme.typography.labelSmall,
+                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                .background(if (p.flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHighest)
-                .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                .clickable { onEdit(p) }.padding(vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (p.flagged) {
-                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)))
-                androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
-            } else androidx.compose.foundation.layout.Spacer(Modifier.width(15.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (p.isTransfer) Text("\u2194 ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (p.refunded >= p.amount && p.amount > 0) Text("  REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    else if (p.refunded > 0) Text("  PARTLY REFUNDED", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-                Text(
-                    buildString {
-                        append(p.purchaseDate)
-                        if (p.settlementDate != null) append(" \u2022 settles ${p.settlementDate}")
-                        if (p.months > 1) append(" \u2022 installment ${e.k + 1}/${p.months}")
-                        append(if (e.paid) " \u2022 PAID" else " \u2022 unpaid")
-                        if (p.months > 1) append(" \u2022 total ${money(p.amount - p.refunded)}")
-                        if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
-                        if (!p.category.isNullOrBlank()) append(" \u2022 ${p.category}")
-                        if (p.smsKey != null) append(" \u2022 SMS")
-                        if (p.photo != null) append(" \u2022 \uD83D\uDCF7")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (p.delayReason != null) {
-                    Text("Notes: ${p.delayReason}", style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            if (canMove) Column {
-                Text("\u25B2", Modifier.clickable { onUp() }.padding(horizontal = 10.dp, vertical = 2.dp))
-                Text("\u25BC", Modifier.clickable { onDown() }.padding(horizontal = 10.dp, vertical = 2.dp))
-            }
-            Column(Modifier.padding(start = 8.dp, end = 4.dp), horizontalAlignment = Alignment.End) {
-                Text(money(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                if (p.refunded > 0 && p.months <= 1) Text(
-                    "was ${money(p.amount)}", style = MaterialTheme.typography.labelSmall,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }
 }
 
-// ---------- Dialogs ----------
-
-/** A read-only field that opens a calendar when tapped. Value format: yyyy-MM-dd (empty = not set). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateField(label: String, value: String, allowClear: Boolean, onChange: (String) -> Unit) {

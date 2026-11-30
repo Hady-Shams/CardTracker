@@ -209,6 +209,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.cardDao().delete(card)
     }
 
+    fun setPurchaseRank(p: Purchase, r: Double) = viewModelScope.launch { db.purchaseDao().update(p.copy(rank = r)) }
+    fun setExpenseRank(e: Expense, r: Double) = viewModelScope.launch { db.expenseDao().update(e.copy(rank = r)) }
+    fun setDepositRank(d: DebitDeposit, r: Double) = viewModelScope.launch { db.debitDao().updateDeposit(d.copy(rank = r)) }
+    fun setTransferRank(t: Transfer, r: Double) = viewModelScope.launch { db.transferDao().update(t.copy(rank = r)) }
+
     fun savePurchase(p0: Purchase) = viewModelScope.launch {
         val p = p0.copy(category = p0.category?.takeIf { it.isNotBlank() } ?: Prefs.categoryFor(getApplication(), p0.description))
         if (p.id == 0) db.purchaseDao().insert(p) else db.purchaseDao().update(p)

@@ -3,6 +3,8 @@ package com.example.cardtracker
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +41,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -131,30 +138,125 @@ fun PagerDots(count: Int, current: Int) {
 }
 
 
-/** One row in a Debit/Cash transactions list or an archive section. kind: 0 normal, 1 money in, 2 transfer. */
-data class TxLine(val date: String, val name: String, val amountText: String, val amountNum: Double, val kind: Int, val archived: Boolean, val subSuffix: String = "", val onClick: () -> Unit)
+/** One row in a Debit/Cash transactions list or the Archive screen. kind: 0 normal, 1 money in, 2 transfer. */
+data class TxLine(
+    val date: String, val name: String, val amountText: String, val amountNum: Double, val kind: Int, val archived: Boolean,
+    val subSuffix: String = "", val key: String = "", val rank: Double = 0.0, val tie: Double = 0.0,
+    val flagged: Boolean = false, val chip: String = "", val chipColor: Int = 0,
+    val onArchive: (() -> Unit)? = null, val onTrash: (() -> Unit)? = null, val onFlag: (() -> Unit)? = null,
+    val onClick: () -> Unit
+) {
+    /** Effective order key: manual drag rank when set, else date + tiebreak. */
+    fun eff(): Double = if (rank != 0.0) rank else runCatching { java.time.LocalDate.parse(date).toEpochDay().toDouble() + tie }.getOrDefault(0.0)
+}
+
+/** Rank that places a dragged item between its new neighbors (indices in display order). desc = newest first. */
+fun movedRank(effs: List<Double>, from: Int, to: Int, desc: Boolean = true): Double {
+    val a = effs[to]
+    val b = effs.getOrNull(if (to > from) to + 1 else to - 1)
+    val down = if (desc) -1.0 else 1.0   // sign of "later in this display order"
+    var r = if (b != null) (a + b) / 2.0 else a + down * (if (to > from) 1e-4 else -1e-4)
+    if (r == effs[from]) r = a + down * (if (to > from) 1e-6 else -1e-6)
+    return r
+}
+
+/** Tap-and-hold drag that steps one row at a time; the caller clamps the move to its group. */
+@Composable
+fun ReorderBox(onStep: (Int) -> Unit, content: @Composable () -> Unit) {
+    var drag by remember { mutableStateOf(0f) }
+    var acc by remember { mutableStateOf(0f) }
+    val stepPx = with(LocalDensity.current) { 52.dp.toPx() }
+    Box(
+        Modifier.offset { IntOffset(0, drag.toInt()) }.pointerInput(Unit) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { acc = 0f; drag = 0f },
+                onDragEnd = { acc = 0f; drag = 0f },
+                onDragCancel = { acc = 0f; drag = 0f }
+            ) { change, d ->
+                change.consume()
+                acc += d.y
+                while (acc >= stepPx) { onStep(1); acc -= stepPx }
+                while (acc <= -stepPx) { onStep(-1); acc += stepPx }
+                drag = acc
+            }
+        }
+    ) { content() }
+}
+
+/** Row with swipe actions: right swipe marks, left swipe reveals Archive and Trash buttons. */
+@Composable
+fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Unit)?, onTrash: (() -> Unit)?, onFlag: (() -> Unit)?, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    var off by remember { mutableStateOf(0f) }
+    var w by remember { mutableStateOf(1) }
+    val openPx = with(LocalDensity.current) { 180.dp.toPx() }
+    val loPx = if (onArchive != null || onTrash != null) -openPx else 0f
+    Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
+        if (off < 0f) {
+            Row(Modifier.matchParentSize().background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp)).padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                if (onArchive != null) TextButton(onClick = { off = 0f; onArchive() }) { Text(if (dim) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.onErrorContainer) }
+                if (onTrash != null) TextButton(onClick = { off = 0f; onTrash() }) { Text("Trash", color = MaterialTheme.colorScheme.error) }
+            }
+        } else if (off > 0f && onFlag != null) {
+            Row(Modifier.matchParentSize().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
+                val ready = off > w * 0.55f
+                Text(
+                    (if (flagged) "Remove mark" else "Mark") + if (ready) "  - release" else "  - keep dragging",
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth()
+                .offset { IntOffset(off.toInt(), 0) }
+                .pointerInput(flagged, dim, onArchive != null, onTrash != null, onFlag != null) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            when {
+                                off < -openPx * 0.45f -> off = -openPx
+                                else -> {
+                                    if (off > w * 0.55f && onFlag != null) onFlag()
+                                    off = 0f
+                                }
+                            }
+                        },
+                        onDragCancel = { off = 0f },
+                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(loPx, if (onFlag != null) w * 0.9f else 0f) }
+                    )
+                }
+                .clickable { if (off != 0f) off = 0f else onClick() },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) { content() }
+    }
+}
 
 fun monthTitle(key: String): String = runCatching {
     java.time.YearMonth.parse(key).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH))
 }.getOrDefault(key)
 
 @Composable
-fun TxRow(l: TxLine, dim: Boolean = false) {
-    val nameCol = if (dim || l.kind == 2) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
-    val amtCol = when {
-        dim || l.kind == 2 -> MaterialTheme.colorScheme.onSurfaceVariant
-        l.kind == 1 -> C_CASH
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Row(Modifier.fillMaxWidth().clickable { l.onClick() }, horizontalArrangement = Arrangement.SpaceBetween) {
-        Column(Modifier.weight(1f)) {
-            Text((if (l.kind == 2) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                fontWeight = if (dim) FontWeight.Normal else FontWeight.SemiBold, color = nameCol)
-            Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null) {
+    val row: @Composable () -> Unit = {
+        SwipeActionBox(flagged = l.flagged, dim = dim, onArchive = l.onArchive, onTrash = l.onTrash, onFlag = l.onFlag, onClick = l.onClick) {
+            val nameCol = if (dim || l.kind == 2) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            val amtCol = when {
+                dim || l.kind == 2 -> MaterialTheme.colorScheme.onSurfaceVariant
+                l.kind == 1 -> C_CASH
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            Column(Modifier.weight(1f)) {
+                Text((if (l.kind == 2) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (dim) FontWeight.Normal else FontWeight.SemiBold, color = nameCol)
+                Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+            if (l.chip.isNotEmpty()) Text(l.chip, style = MaterialTheme.typography.labelSmall, color = Color(l.chipColor), fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+            Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
         }
-        Spacer(Modifier.width(8.dp))
-        Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
     }
+    if (onStep != null && !dim) ReorderBox(onStep) { row() } else row()
 }
 
 @Composable
@@ -167,45 +269,59 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
     }
 }
 
-/** Transactions grouped by calendar month, newest first; the newest month starts open. */
+/** Transactions grouped by calendar month; the first month starts open. Drag reorders inside a month only. */
 @Composable
-fun MonthGrouped(lines: List<TxLine>) {
-    val groups = lines.groupBy { it.date.take(7) }.toSortedMap(compareByDescending { it })
+fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null) {
+    if (lines.isEmpty()) return
+    val sorted = lines.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
+    val byMonth = sorted.groupBy { it.date.take(7) }
+    val keys = byMonth.keys.sorted().let { if (sortNewest) it.reversed() else it }
     val toggled = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-    val firstKey = groups.keys.firstOrNull()
-    groups.forEach { (k, ls) ->
+    val firstKey = keys.firstOrNull()
+    keys.forEach { k ->
+        val ls = byMonth[k]!!
         val open = toggled[k] ?: (k == firstKey)
         val net = ls.sumOf { it.amountNum }
         GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net)) { toggled[k] = !open }
-        if (open) ls.forEach { TxRow(it) }
+        if (open) ls.forEachIndexed { i, l ->
+            TxRow(l, onStep = if (onRank != null) ({ d ->
+                val j = i + d
+                if (j in ls.indices) onRank(l, movedRank(ls.map { it.eff() }, i, j, sortNewest))
+            }) else null)
+        }
     }
 }
 
-/** Collapsible archive: year groups, then month groups inside; rows dimmed. Archiving never changes the math. */
+/** Full-screen archive of one page: year groups, then month groups, rows dimmed with their card chip. */
 @Composable
-fun ArchiveSection(lines: List<TxLine>) {
-    if (lines.isEmpty()) return
-    androidx.compose.material3.HorizontalDivider()
-    var open by remember { mutableStateOf(false) }
-    GroupHeader(open, "Archive (${lines.size})", "", sub = true) { open = !open }
-    if (open) {
-        val years = lines.groupBy { it.date.take(4) }.toSortedMap(compareByDescending { it })
+fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("\u2190 Back") }
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+        }
+        if (lines.isEmpty()) Text("Nothing archived yet. Swipe left on a transaction and tap Archive.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val sorted = lines.sortedByDescending { it.eff() }
+        val years = sorted.groupBy { it.date.take(4) }
+        val yKeys = years.keys.sortedDescending()
         val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
         val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-        val firstY = years.keys.first()
-        years.forEach { (y, yl) ->
-            val yOpen = yTog[y] ?: (y == firstY)
-            GroupHeader(yOpen, "$y  (${yl.size})", "", sub = true, indent = 12) { yTog[y] = !yOpen }
+        yKeys.forEach { y ->
+            val yl = years[y]!!
+            val yOpen = yTog[y] ?: (y == yKeys.first())
+            GroupHeader(yOpen, "$y  (${yl.size})", "", sub = true) { yTog[y] = !yOpen }
             if (yOpen) {
-                val months = yl.groupBy { it.date.take(7) }.toSortedMap(compareByDescending { it })
-                val firstM = months.keys.first()
-                months.forEach { (m, ml) ->
-                    val mOpen = mTog[m] ?: (m == firstM)
-                    GroupHeader(mOpen, monthTitle(m) + "  (${ml.size})", "", sub = true, indent = 24) { mTog[m] = !mOpen }
+                val months = yl.groupBy { it.date.take(7) }
+                val mKeys = months.keys.sortedDescending()
+                mKeys.forEach { m ->
+                    val ml = months[m]!!
+                    val mOpen = mTog[m] ?: (m == mKeys.first())
+                    GroupHeader(mOpen, monthTitle(m) + "  (${ml.size})", "", sub = true, indent = 12) { mTog[m] = !mOpen }
                     if (mOpen) ml.forEach { TxRow(it, dim = true) }
                 }
             }
         }
+        Spacer(Modifier.height(80.dp))
     }
 }
 
@@ -249,7 +365,9 @@ fun DebitPage(
     onTransfer: (DebitCard) -> Unit, onEditTransfer: (Transfer) -> Unit,
     onEdit: (DebitCard) -> Unit, onOpenExpense: (Expense) -> Unit,
     onAddExpense: (DebitCard) -> Unit,
-    onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {}
+    onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {},
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
+    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> }
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val pager = rememberPagerState(initialPage = selected.coerceIn(0, (cards.size - 1).coerceAtLeast(0)), pageCount = { cards.size })
@@ -261,7 +379,7 @@ fun DebitPage(
             HorizontalPager(pager, pageSpacing = 12.dp) { i ->
                 val c = cards[i]
                 WalletCardVisual(
-                    title = c.name, last4 = c.last4, badge = if (c.autoImport) "auto import" else null,
+                    title = c.name, last4 = c.last4, badge = null,
                     leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
                     ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
                     modifier = Modifier.clickable { onEdit(c) }
@@ -276,24 +394,30 @@ fun DebitPage(
             }
             M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Transactions", fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Transactions", fontWeight = FontWeight.Bold)
+                        TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                    }
                     val all = mutableListOf<TxLine>()
-                    expenses.filter { it.debitCardId == c.id }.forEach { e ->
-                        all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, e.archived) { onOpenExpense(e) })
+                    expenses.filter { it.debitCardId == c.id && !it.archived }.forEach { e ->
+                        all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, false,
+                            subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "", key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, flagged = e.flagged,
+                            onArchive = { onLineAction('E', e.id, "archive") }, onTrash = { onLineAction('E', e.id, "trash") }, onFlag = { onLineAction('E', e.id, "flag") }) { onOpenExpense(e) })
                     }
-                    deposits.filter { it.cardId == c.id }.forEach { d ->
-                        all.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, d.archived) { onEditDeposit(d) })
+                    deposits.filter { it.cardId == c.id && !it.archived }.forEach { d ->
+                        all.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, false,
+                            key = "D" + d.id, rank = d.rank, tie = d.id * 1e-7,
+                            onArchive = { onLineAction('D', d.id, "archive") }, onTrash = { onLineAction('D', d.id, "trash") }) { onEditDeposit(d) })
                     }
-                    transfers.filter { it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id }.forEach { t ->
+                    transfers.filter { (it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id) && !it.archived }.forEach { t ->
                         val out = t.fromRef == "D:" + c.id
                         all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, creditCards, cards),
-                            (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, t.archived) { onEditTransfer(t) })
+                            (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, false,
+                            key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
+                            onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                     }
-                    val active = all.filter { !it.archived }.sortedByDescending { it.date }
-                    val arch = all.filter { it.archived }.sortedByDescending { it.date }
-                    if (active.isEmpty() && arch.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    MonthGrouped(active)
-                    ArchiveSection(arch)
+                    if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MonthGrouped(all, sortNewest, onRank)
                 }
             }
         }
@@ -352,7 +476,12 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
 @Composable
 fun DebitImportDialog(cards: List<DebitCard>, initial: DebitCard?, onImport: (DebitCard, Int) -> Unit, onDismiss: () -> Unit) {
     var sel by remember { mutableStateOf(initial ?: cards.firstOrNull()) }
-    var days by remember { mutableStateOf(90) }
+    var periodMode by remember { mutableStateOf(0) }
+    var nDays by remember { mutableStateOf("30") }
+    var fromDate by remember { mutableStateOf("") }
+    fun dmy(t: String): java.time.LocalDate? = runCatching { java.time.LocalDate.parse(t.trim(), java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy")) }.getOrNull()
+    val effDays: Int? = if (periodMode == 0) nDays.toIntOrNull()?.takeIf { it in 1..3650 }
+    else dmy(fromDate)?.let { (java.time.temporal.ChronoUnit.DAYS.between(it, java.time.LocalDate.now()) + 1).toInt().takeIf { d -> d in 1..3650 } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import SMS") },
@@ -362,14 +491,22 @@ fun DebitImportDialog(cards: List<DebitCard>, initial: DebitCard?, onImport: (De
                 else {
                     Text("Card", style = MaterialTheme.typography.bodySmall)
                     cards.forEach { c -> FilterChip(sel?.id == c.id, { sel = c }, { Text("${c.name} ${c.last4 ?: ""}  (${c.smsSender ?: "no sender"})") }) }
-                    Text("How far back", style = MaterialTheme.typography.bodySmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(30 to "30 days", 90 to "90 days", 365 to "1 year").forEach { (d, l) -> FilterChip(days == d, { days = d }, { Text(l) }) }
+                    Text("Period to scan", style = MaterialTheme.typography.bodySmall)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(periodMode == 0, { periodMode = 0 }, { Text("Last") })
+                        OutlinedTextField(value = nDays, onValueChange = { nDays = it.filter { ch -> ch.isDigit() }.take(4) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(76.dp))
+                        Text("days")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(periodMode == 1, { periodMode = 1 }, { Text("From date") })
+                        OutlinedTextField(value = fromDate, onValueChange = { fromDate = it.take(10) }, singleLine = true,
+                            placeholder = { Text("01-02-2026") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(130.dp))
                     }
                 }
             }
         },
-        confirmButton = { TextButton(enabled = sel != null, onClick = { sel?.let { onImport(it, days) } }) { Text("Import") } },
+        confirmButton = { TextButton(enabled = sel != null && effDays != null, onClick = { sel?.let { c -> effDays?.let { d -> onImport(c, d) } } }) { Text("Import") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
