@@ -75,3 +75,33 @@ class ReorderLogicTest {
         assertEquals(vals.size, vals.distinct().size)
     }
 }
+
+class PaidGroupLogicTest {
+
+    private fun card() = Card(id = 1, name = "Test", cycleStartDay = 1, lastPayDay = 26, creditLimit = 30000.0)
+
+    // A one-month purchase and a two-month installment bought on the same day.
+    // Group 1 holds both first installments; group 2 holds the second installment.
+    private fun purchases(paidA: Int, paidB: Int) = listOf(
+        Purchase(id = 1, cardId = 1, amount = 100.0, purchaseDate = "2026-11-10", months = 1, paidInstallments = paidA),
+        Purchase(id = 2, cardId = 1, amount = 200.0, purchaseDate = "2026-11-10", months = 2, paidInstallments = paidB)
+    )
+
+    @Test
+    fun groupMovesDownOnlyWhenAllItsEntriesArePaid() {
+        val c = card()
+        val before = Calculator.groupPurchases(c, purchases(0, 0))
+        assertEquals(2, before.size)
+        assertEquals(false, before[0].allPaid)
+
+        // Pay the first month: group 1 is fully settled (1-month purchase done, installment k=0 paid),
+        // group 2 still holds the unpaid second installment.
+        val after = Calculator.groupPurchases(c, purchases(1, 1))
+        assertEquals(true, after[0].allPaid)
+        assertEquals(false, after[1].allPaid)
+
+        // Mark unpaid brings the group back.
+        val undone = Calculator.groupPurchases(c, purchases(0, 1))
+        assertEquals(false, undone[0].allPaid)
+    }
+}

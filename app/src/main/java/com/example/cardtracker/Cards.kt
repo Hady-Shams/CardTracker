@@ -296,10 +296,10 @@ fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDr
 }
 
 @Composable
-fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = false, indent: Int = 0, onToggle: () -> Unit) {
+fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = false, indent: Int = 0, accent: Color? = null, onToggle: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onToggle() }.padding(start = indent.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (open) "\u25BE " else "\u25B8 ", color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
-        Text(title, style = MaterialTheme.typography.titleSmall, color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)
+        Text(if (open) "\u25BE " else "\u25B8 ", color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else (accent ?: MaterialTheme.colorScheme.primary))
+        Text(title, style = MaterialTheme.typography.titleSmall, color = if (sub) MaterialTheme.colorScheme.onSurfaceVariant else (accent ?: MaterialTheme.colorScheme.primary))
         Spacer(Modifier.weight(1f))
         if (right.isNotEmpty()) Text(right, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -308,7 +308,7 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
 /** Transactions grouped by calendar month; the first month starts open. Drag reorders inside a month only.
  *  While a row is held, a local order copy moves instantly and one rank is saved when the finger lifts. */
 @Composable
-fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null) {
+fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null, accent: Color? = null) {
     if (lines.isEmpty()) return
     val sorted = lines.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
     val byMonth = sorted.groupBy { it.date.take(7) }
@@ -324,7 +324,7 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
         val ls = dragOrder[k]?.let { orderBy(base, it) } ?: base
         val open = toggled[k] ?: (k == firstKey)
         val net = ls.sumOf { it.amountNum }
-        GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net)) { toggled[k] = !open }
+        GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net), accent = accent) { toggled[k] = !open }
         if (open) ls.forEach { l ->
             key(l.key) {
             TxRow(l, onStep = if (onRank != null) ({ d ->
@@ -481,7 +481,7 @@ fun DebitPage(
                             onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                     }
                     if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    MonthGrouped(all, sortNewest, onRank)
+                    MonthGrouped(all, sortNewest, onRank, accent = Color(c.color))
                 }
             }
         }

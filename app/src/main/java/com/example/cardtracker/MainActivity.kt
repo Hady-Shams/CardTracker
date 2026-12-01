@@ -550,8 +550,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }
             if (cardsMode == 0 && selCredit != null) item(key = "credittx") {
                 val s = selCredit!!
+                val ci = creditSel.coerceIn(0, (summaries.size - 1).coerceAtLeast(0))
                 CreditTransactionsCard(
-                    s = s, today = today, purchases = purchases.filter { it.cardId == s.card.id },
+                    s = s, today = today,
+                    accent = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]), purchases = purchases.filter { it.cardId == s.card.id },
                     onEditPurchase = { p -> if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) } else purchaseTarget = s.card to p },
                     onTrashPurchase = { p ->
                         vm.trashPurchase(p)
@@ -575,6 +577,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         var amountText by remember(s.card.id) { mutableStateOf(numText(s.dueAmount)) }
         var payer by remember(s.card.id) { mutableStateOf<String>("none") }  // "none", "D:<id>", "C:<id>"
         var badAmount by remember(s.card.id) { mutableStateOf(false) }
+        var pct by remember(s.card.id) { mutableStateOf("1") }
+        var feeText by remember(s.card.id) { mutableStateOf("") }
+        var feeEdited by remember(s.card.id) { mutableStateOf(false) }
         val otherCredit = cards.filter { it.id != s.card.id }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { payTarget = null },
@@ -606,7 +611,26 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             otherCredit.forEach { c -> androidx.compose.material3.FilterChip(payer == "C:" + c.id, { payer = "C:" + c.id }, { Text(c.label) }) }
                         }
                     }
-                    if (payer.startsWith("C:")) Text("Paying from another credit card adds the amount to that card's owed. It is a transfer, not an expense.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (payer.startsWith("C:")) {
+                        val amtV = amountText.replace(",", "").toDoubleOrNull()
+                        val feeAuto = Math.round((amtV ?: 0.0) * (pct.toDoubleOrNull() ?: 0.0)) / 100.0
+                        OutlinedTextField(
+                            value = pct,
+                            onValueChange = { pct = it; feeEdited = false },
+                            label = { Text("Fee % (editable)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                        OutlinedTextField(
+                            value = if (feeEdited) feeText else numText(feeAuto),
+                            onValueChange = { feeText = it; feeEdited = true },
+                            label = { Text("Fee") },
+                            supportingText = { Text("The fee is an expense in Fees on that card; its owed goes up by amount + fee.") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                        Text("Paying from another credit card adds the amount to that card's owed. It is a transfer, not an expense.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             },
             confirmButton = {
@@ -617,7 +641,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     val card0 = s.card
                     val fromDebit = if (payer.startsWith("D:")) debitCards.firstOrNull { "D:" + it.id == payer } else null
                     val fromCredit = if (payer.startsWith("C:")) cards.firstOrNull { "C:" + it.id == payer } else null
-                    vm.payStatement(card0, items, fromDebit, fromCredit, amount, s.dueAmount)
+                    val fee = if (fromCredit != null) (if (feeEdited) feeText.toDoubleOrNull() ?: 0.0 else Math.round(amount * (pct.toDoubleOrNull() ?: 0.0)) / 100.0) else 0.0
+                    vm.payStatement(card0, items, fromDebit, fromCredit, amount, s.dueAmount, fee)
                     payTarget = null
                     scope.launch {
                         val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -821,6 +846,7 @@ fun Totals(list: List<CardSummary>) {
 @Composable
 fun CreditTransactionsCard(
     s: CardSummary,
+    accent: Color,
     today: LocalDate,
     purchases: List<Purchase>,
     onEditPurchase: (Purchase) -> Unit,
@@ -854,10 +880,11 @@ fun CreditTransactionsCard(
             }
             val active = purchases.filter { !it.archived }
             if (active.isEmpty() && purchases.none { it.archived }) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            // Fully paid purchases leave the month groups and collect in the collapsed "Paid" section at the bottom.
-            val fullyPaid = active.filter { it.paidInstallments >= it.months.coerceAtLeast(1) }
-            val groupsAll = Calculator.groupPurchases(s.card, active.filter { it.paidInstallments < it.months.coerceAtLeast(1) })
-            val groups = if (sortNewest) groupsAll.reversed() else groupsAll
+            // A month group whose entries are all settled moves whole into the "Paid" section at the bottom.
+            val groupsAll = Calculator.groupPurchases(s.card, active)
+            val paidOrdered = (if (sortNewest) groupsAll.reversed() else groupsAll).filter { it.allPaid }
+            val dueOnly = groupsAll.filter { !it.allPaid }
+            val groups = if (sortNewest) dueOnly.reversed() else dueOnly
             val toggled = remember { mutableStateMapOf<String, Boolean>() }
             val firstOpen = groups.firstOrNull { !it.allPaid }?.key
             val dragOrder = remember { androidx.compose.runtime.mutableStateMapOf<String, List<Int>>() }
@@ -869,8 +896,8 @@ fun CreditTransactionsCard(
                     Modifier.fillMaxWidth().clickable { toggled[g.key] = !open }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
-                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(if (open) "\u25BE " else "\u25B8 ", color = accent)
+                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = accent)
                 }
                 val dated = if (sortNewest) g.entries.reversed() else g.entries
                 val ord = dragOrder[g.key]
@@ -927,22 +954,34 @@ fun CreditTransactionsCard(
                     }
                 }
             }
-            if (fullyPaid.isNotEmpty()) {
+            if (paidOrdered.isNotEmpty()) {
                 val paidOpen = toggled["\$paid"] ?: false
                 Row(
                     Modifier.fillMaxWidth().clickable { toggled["\$paid"] = !paidOpen }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(if (paidOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Paid" + if (paidOpen) "" else "  (${fullyPaid.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Paid" + if (paidOpen) "" else "  (${paidOrdered.size} month groups)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (paidOpen) {
-                    val paidSorted = fullyPaid.sortedWith(compareBy({ if (sortNewest) -Calculator.pEff(it) else Calculator.pEff(it) }))
-                    paidSorted.forEach { p ->
-                        key("paid", p.id) {
-                            PurchaseRow(Calculator.Entry(p, p.months.coerceAtLeast(1) - 1, Calculator.installmentOf(p), true), onEditPurchase, onTrashPurchase,
-                                onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
-                                onArchive = { onSavePurchases(listOf(p.copy(archived = true))) })
+                if (paidOpen) paidOrdered.forEach { g ->
+                    key("paidgroup", g.key) {
+                        val gOpen = toggled["\$paid:" + g.key] ?: true
+                        Row(
+                            Modifier.fillMaxWidth().clickable { toggled["\$paid:" + g.key] = !gOpen }.padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (gOpen) "\u25BE " else "\u25B8 ", color = accent)
+                            Text(g.title, style = MaterialTheme.typography.titleSmall, color = accent)
+                        }
+                        if (gOpen) {
+                            val dated = if (sortNewest) g.entries.reversed() else g.entries
+                            dated.forEach { e ->
+                                key("paid", e.p.id, e.k) {
+                                    PurchaseRow(e, onEditPurchase, onTrashPurchase,
+                                        onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) })
+                                }
+                            }
                         }
                     }
                 }

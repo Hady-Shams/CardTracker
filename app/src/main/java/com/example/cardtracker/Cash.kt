@@ -102,7 +102,7 @@ fun CashPage(
                         onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                 }
                 if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MonthGrouped(all, sortNewest, onRank)
+                MonthGrouped(all, sortNewest, onRank, accent = C_CASH)
             }
         }
         Spacer(Modifier.height(80.dp))
@@ -148,7 +148,8 @@ fun TransferDialog(
     val fawry = debits.firstOrNull { it.last4 == "0297" } ?: debits.firstOrNull { it.name.contains("fawry", true) } ?: debits.firstOrNull()
     val fromOptions = credits.map { "C:" + it.id } + debits.map { "D:" + it.id } + listOf("CASH")
     var from by remember { mutableStateOf(initial?.fromRef ?: presetFrom ?: fromOptions.firstOrNull() ?: "CASH") }
-    fun toOptionsFor(f: String) = if (f.startsWith("C:")) debits.map { "D:" + it.id } else (debits.map { "D:" + it.id } + "CASH").filter { it != f }
+    val billToCredit = initial?.purchaseId != null && initial.toRef.startsWith("C:")  // a card-bill transfer created by Mark paid
+    fun toOptionsFor(f: String) = if (f.startsWith("C:")) (debits.map { "D:" + it.id } + if (billToCredit) credits.map { "C:" + it.id }.filter { it != f } else emptyList()) else (debits.map { "D:" + it.id } + "CASH").filter { it != f }
     fun defaultTo(f: String): String = if (f.startsWith("C:")) (fawry?.let { "D:" + it.id } ?: "") else if (f == "CASH") debits.firstOrNull()?.let { "D:" + it.id } ?: "" else "CASH"
     var to by remember { mutableStateOf(initial?.toRef ?: defaultTo(from)) }
     var amount by remember { mutableStateOf(initial?.amount?.let { numT(it) } ?: "") }
@@ -207,7 +208,7 @@ fun TransferDialog(
                     amt == null || amt <= 0 || d == null -> error = "Please check the amount and date"
                     to.isBlank() -> error = "Choose where it goes (add a debit card first)"
                     to == from -> error = "From and To must be different"
-                    fromCredit && !to.startsWith("D:") -> error = "Credit can only go to a debit card"
+                    fromCredit && !to.startsWith("D:") && !(billToCredit && to.startsWith("C:")) -> error = "Credit can only go to a debit card"
                     else -> onSave(Transfer(id = initial?.id ?: 0, fromRef = from, toRef = to, amount = amt, fee = fee, date = d.toString(), note = note.trim(),
                         smsKey = initial?.smsKey, purchaseId = initial?.purchaseId, feePurchaseId = initial?.feePurchaseId))
                 }

@@ -85,8 +85,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 var t = t0.copy(purchaseId = null, feePurchaseId = null)
                 if (t.fromRef.startsWith("C:")) {
                     val cardId = t.fromRef.removePrefix("C:").toInt()
-                    val to = refName(t.toRef, emptyList(), db.debitDao().all())
-                    val pid = db.purchaseDao().insertIgnore(Purchase(cardId = cardId, amount = t.amount, purchaseDate = t.date, description = "To $to", category = "Transfer", isTransfer = true))
+                    val to = refName(t.toRef, db.cardDao().all(), db.debitDao().all())
+                    val desc = if (t.toRef.startsWith("C:")) "Card bill - $to" else "To $to"
+                    val pid = db.purchaseDao().insertIgnore(Purchase(cardId = cardId, amount = t.amount, purchaseDate = t.date, description = desc, category = "Transfer", isTransfer = true))
                     var fid: Long? = null
                     if (t.fee > 0) fid = db.purchaseDao().insertIgnore(Purchase(cardId = cardId, amount = t.fee, purchaseDate = t.date, description = "Transfer fee", category = "Fees"))
                     t = t.copy(purchaseId = pid.toInt(), feePurchaseId = fid?.toInt())
@@ -352,14 +353,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * prepaid credit on the card and offsets future owed. Paying from another credit card raises that
      * card's owed with a transfer row (not an expense); paying from debit moves money with a transfer.
      */
-    fun payStatement(card: Card, items: List<Purchase>, fromDebit: DebitCard? = null, fromCredit: Card? = null, amount: Double = 0.0, netDue: Double = 0.0) = viewModelScope.launch {
+    fun payStatement(card: Card, items: List<Purchase>, fromDebit: DebitCard? = null, fromCredit: Card? = null, amount: Double = 0.0, netDue: Double = 0.0, fee: Double = 0.0) = viewModelScope.launch {
         val today = java.time.LocalDate.now().toString()
         if (fromDebit != null && amount > 0) {
             db.transferDao().insert(Transfer(fromRef = "D:" + fromDebit.id, toRef = "C:" + card.id, amount = amount, date = today, note = "Card bill"))
         }
         if (fromCredit != null && fromCredit.id != card.id && amount > 0) {
             val pid = db.purchaseDao().insertIgnore(Purchase(cardId = fromCredit.id, amount = amount, purchaseDate = today, description = "Card bill - ${card.label}", months = 1, isTransfer = true))
-            db.transferDao().insert(Transfer(fromRef = "C:" + fromCredit.id, toRef = "C:" + card.id, amount = amount, date = today, note = "Card bill", purchaseId = pid.toInt()))
+            var fid: Long? = null
+            if (fee > 0) fid = db.purchaseDao().insertIgnore(Purchase(cardId = fromCredit.id, amount = fee, purchaseDate = today, description = "Card bill fee - ${card.label}", months = 1, category = "Fees"))
+            db.transferDao().insert(Transfer(fromRef = "C:" + fromCredit.id, toRef = "C:" + card.id, amount = amount, fee = fee, date = today, note = "Card bill", purchaseId = pid.toInt(), feePurchaseId = fid?.toInt()))
         }
         val extra = (amount - netDue).coerceAtLeast(0.0)
         val updated = card.copy(prepaid = card.prepaid + extra, dueOverride = null, owedOverride = null)
