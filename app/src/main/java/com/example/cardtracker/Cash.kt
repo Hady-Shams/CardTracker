@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import java.io.File
 import java.time.LocalDate
 
-private fun numT(v: Double) = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(java.util.Locale.US, "%.2f", v)
+private fun numT(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
 
 fun refLabel(ref: String, credits: List<Card>, debits: List<DebitCard>): String = when {
     ref == "CASH" -> "Cash"

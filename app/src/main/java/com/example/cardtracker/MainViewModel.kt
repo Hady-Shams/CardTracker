@@ -110,6 +110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteTransfer(t: Transfer) = viewModelScope.launch {
+        t.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
         withContext(Dispatchers.IO) { db.withTransaction { dropPurchases(t); db.transferDao().delete(t) } }
     }
 
@@ -125,7 +126,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveDeposit(d: DebitDeposit) = viewModelScope.launch { if (d.id == 0) db.debitDao().insertDeposit(d) else db.debitDao().updateDeposit(d) }
-    fun deleteDeposit(d: DebitDeposit) = viewModelScope.launch { db.debitDao().deleteDeposit(d) }
+    fun deleteDeposit(d: DebitDeposit) = viewModelScope.launch {
+        d.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        db.debitDao().deleteDeposit(d)
+    }
     fun deleteDebitCard(c: DebitCard) = viewModelScope.launch { db.debitDao().delete(c) }
 
     /** Makes the card's balance equal [typed] by moving its start balance. */
@@ -142,8 +146,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val ctx = getApplication<Application>()
         try {
             val res = withContext(Dispatchers.IO) { SmsImporter.repairCreditDebit(ctx) }
+            // Empty inbox means nothing to repair; only a missing permission is worth retrying next launch.
+            Prefs.setRepairV94Done(ctx)
             if (res != null) {
-                Prefs.setRepairV94Done(ctx)
                 val (moved, imported) = res
                 if (moved > 0) message.value = "Import repair: moved $moved credit purchase(s) to the Trash and imported $imported onto the debit card. Restore any from the Trash if one was right."
                 else if (!auto) message.value = "Nothing to repair - no debit SMS found on your credit cards."
@@ -151,6 +156,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: SecurityException) {
             if (!auto) message.value = "SMS permission is missing"
         }
+    }
+
+    /** Original SMS text for a row imported before the text was stored; null when the message is gone from the phone. */
+    fun lookupSmsBody(key: String, onDone: (String?) -> Unit) = viewModelScope.launch {
+        val found = withContext(Dispatchers.IO) {
+            runCatching { SmsImporter.findBodyByKey(getApplication(), key) }.getOrNull()
+        }
+        onDone(found)
     }
 
     fun importDebit(c: DebitCard, days: Int) = viewModelScope.launch {
@@ -255,7 +268,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun trashExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = System.currentTimeMillis())) }
     fun flagExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(flagged = !e.flagged)) }
     fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = null)) }
-    fun deleteExpenseForever(e: Expense) = viewModelScope.launch { db.expenseDao().delete(e) }
+    fun deleteExpenseForever(e: Expense) = viewModelScope.launch {
+        e.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        db.expenseDao().delete(e)
+    }
 
     /** Remembers merchant -> category and applies it to older items of that merchant that have no category yet. */
     private suspend fun learn(merchant: String, category: String?) {
@@ -288,17 +304,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.purchaseDao().update(p.copy(deletedAt = null))
     }
 
-    fun deleteForever(p: Purchase) = viewModelScope.launch { db.purchaseDao().delete(p) }
+    fun deleteForever(p: Purchase) = viewModelScope.launch {
+        p.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        db.purchaseDao().delete(p)
+    }
 
-    fun emptyTrash() = viewModelScope.launch { db.purchaseDao().emptyTrash(); db.expenseDao().emptyTrash() }
+    fun emptyTrash() = viewModelScope.launch {
+        // Only entries already in the Trash disappear, so remember only their keys.
+        val trashed = db.purchaseDao().everything().filter { it.deletedAt != null }.mapNotNull { it.smsKey } +
+            db.expenseDao().all().filter { it.deletedAt != null }.mapNotNull { it.smsKey }
+        if (trashed.isNotEmpty()) db.deletedSmsDao().addAll(trashed.map { DeletedSmsKey(it, System.currentTimeMillis()) })
+        db.purchaseDao().emptyTrash(); db.expenseDao().emptyTrash()
+    }
 
     fun savePurchases(list: List<Purchase>) = viewModelScope.launch { db.purchaseDao().updateAll(list) }
 
     /** Deletes the newest "Card bill" debit->credit transfer of this card, if any (reverses a Mark paid from debit). */
     private suspend fun dropBillTransfer(card: Card) {
         val bill = db.transferDao().all()
-            .filter { it.toRef == "C:" + card.id && it.fromRef.startsWith("D:") && it.note == "Card bill" && it.smsKey == null && it.purchaseId == null }
+            .filter { it.toRef == "C:" + card.id && (it.fromRef.startsWith("D:") || it.fromRef.startsWith("C:")) && it.note == "Card bill" && it.smsKey == null }
             .maxByOrNull { it.id } ?: return
+        // A payment made from another credit card added a transfer row on that card; remove it too.
+        bill.purchaseId?.let { pid -> db.purchaseDao().everything().firstOrNull { it.id == pid }?.let { db.purchaseDao().delete(it) } }
         db.transferDao().delete(bill)
     }
 
@@ -319,11 +346,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         message.value = "Marked unpaid: ${back.size} purchase(s) for $latest"
     }
 
-    /** Marks one installment as paid for every purchase in [items]. */
-    fun payStatement(card: Card, items: List<Purchase>, fromDebit: DebitCard? = null, amount: Double = 0.0) = viewModelScope.launch {
-        if (fromDebit != null && amount > 0) db.transferDao().insert(Transfer(fromRef = "D:" + fromDebit.id, toRef = "C:" + card.id, amount = amount, date = java.time.LocalDate.now().toString(), note = "Card bill"))
+    /**
+     * Marks one installment as paid for every purchase in [items].
+     * [amount] is what was actually paid (default = what is due); the extra over [netDue] is kept as
+     * prepaid credit on the card and offsets future owed. Paying from another credit card raises that
+     * card's owed with a transfer row (not an expense); paying from debit moves money with a transfer.
+     */
+    fun payStatement(card: Card, items: List<Purchase>, fromDebit: DebitCard? = null, fromCredit: Card? = null, amount: Double = 0.0, netDue: Double = 0.0) = viewModelScope.launch {
+        val today = java.time.LocalDate.now().toString()
+        if (fromDebit != null && amount > 0) {
+            db.transferDao().insert(Transfer(fromRef = "D:" + fromDebit.id, toRef = "C:" + card.id, amount = amount, date = today, note = "Card bill"))
+        }
+        if (fromCredit != null && fromCredit.id != card.id && amount > 0) {
+            val pid = db.purchaseDao().insertIgnore(Purchase(cardId = fromCredit.id, amount = amount, purchaseDate = today, description = "Card bill - ${card.label}", months = 1, isTransfer = true))
+            db.transferDao().insert(Transfer(fromRef = "C:" + fromCredit.id, toRef = "C:" + card.id, amount = amount, date = today, note = "Card bill", purchaseId = pid.toInt()))
+        }
+        val extra = (amount - netDue).coerceAtLeast(0.0)
+        val updated = card.copy(prepaid = card.prepaid + extra, dueOverride = null, owedOverride = null)
+        if (updated != card) db.cardDao().update(updated)
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })
-        if (card.dueOverride != null || card.owedOverride != null) db.cardDao().update(card.copy(dueOverride = null, owedOverride = null))
     }
 
     // ----- SMS import -----
@@ -398,7 +439,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -411,6 +452,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val data = withContext(Dispatchers.IO) {
                 val text = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
+                if (!text.trimStart().startsWith("{")) throw IllegalArgumentException("This file is not a Card Tracker backup. Choose the .json file the app exported (CardTracker-backup-<date>.json).")
                 Backup.parse(text)
             }
             withContext(Dispatchers.IO) {
@@ -431,6 +473,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     data.debitCards.forEach { db.debitDao().insert(it) }
                     data.deposits.forEach { db.debitDao().insertDeposit(it) }
                     data.transfers.forEach { db.transferDao().insert(it) }
+                    if (data.deletedSmsKeys.isNotEmpty()) db.deletedSmsDao().addAll(data.deletedSmsKeys.map { DeletedSmsKey(it) })
                 }
                 Photos.importAll(getApplication(), data.photos)
                 data.settings?.let { Prefs.importAll(getApplication(), it) }

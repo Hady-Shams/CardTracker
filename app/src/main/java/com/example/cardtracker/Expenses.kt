@@ -38,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -371,6 +372,7 @@ fun ExpensesPage(
                         Text(money(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (open) txs.forEach { tx ->
+                        key(txKey(tx)) {
                         val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
                         val flagged = tx.purchase?.flagged == true || tx.expense?.flagged == true
                         ReorderBox(onStep = { d ->
@@ -418,6 +420,7 @@ fun ExpensesPage(
                                 Text(money(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
+                        }
                     }
                 }
             }
@@ -429,8 +432,8 @@ fun ExpensesPage(
 }
 
 @Composable
-fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
-    var amount by remember { mutableStateOf(initial?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
+fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null, sourceText: String? = null, sourceLoading: Boolean = false) {
+    var amount by remember { mutableStateOf(initial?.amount?.let { fmt2(it) } ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
     var type by remember { mutableStateOf(initial?.type ?: defaultType) }
@@ -467,6 +470,17 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                     Switch(flagged, { flagged = it })
                 }
                 if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
+                if (initial != null) {
+                    HorizontalDivider()
+                    Text("Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when {
+                        initial.smsBody != null -> Text(initial.smsBody, style = MaterialTheme.typography.bodySmall)
+                        initial.smsKey != null && sourceLoading -> Text("Looking for the original SMS on the phone...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        initial.smsKey != null && sourceText != null -> Text(sourceText, style = MaterialTheme.typography.bodySmall)
+                        initial.smsKey != null -> Text("Imported from SMS; the message is no longer on the phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> Text("Added manually - no source.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                 if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
@@ -485,7 +499,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
 
 @Composable
 fun OwedDialog(card: Card, current: Double, default: Double, overridden: Boolean, onSave: (Double?) -> Unit, onDismiss: () -> Unit) {
-    var text by remember { mutableStateOf(if (current % 1.0 == 0.0) current.toLong().toString() else current.toString()) }
+    var text by remember { mutableStateOf(fmt2(current)) }
     var error by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,

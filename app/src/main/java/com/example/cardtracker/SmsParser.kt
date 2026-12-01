@@ -156,7 +156,7 @@ data class ImportStats(
 }
 
 object SmsImporter {
-    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE }
+    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE, DELETED }
 
     private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
@@ -188,6 +188,7 @@ object SmsImporter {
         Result.IGNORED -> "OTP, refund, payment or deposit that is not used"
         Result.UNPARSED -> "No amount or no spending word found"
         Result.NO_CARD -> "Sender is not linked to a card"
+        Result.DELETED -> "You deleted this entry earlier - left alone"
         else -> ""
     }
 
@@ -198,23 +199,25 @@ object SmsImporter {
     private suspend fun insertDebitExpense(ctx: Context, db: AppDatabase, debitCardId: Int?, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = dateOf(millis)
         val key = keyOf(sender, body, date)
+        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
         val desc = parsed.merchant ?: "SMS purchase"
         val ed = db.expenseDao()
         val same = ed.similar(parsed.amount, date, desc)
         if (same.isNotEmpty()) {
             val keyless = same.firstOrNull { it.smsKey == null }
-            if (keyless != null && same.none { it.smsKey == key }) ed.update(keyless.copy(smsKey = key))
+            if (keyless != null && same.none { it.smsKey == key }) ed.update(keyless.copy(smsKey = key, smsBody = body))
             return Result.DUPLICATE
         }
-        val id = ed.insertIgnore(Expense(amount = parsed.amount, date = date, merchant = desc, category = Prefs.categoryFor(ctx, desc), type = "DEBIT", smsKey = key, debitCardId = debitCardId))
+        val id = ed.insertIgnore(Expense(amount = parsed.amount, date = date, merchant = desc, category = Prefs.categoryFor(ctx, desc), type = "DEBIT", smsKey = key, debitCardId = debitCardId, smsBody = body))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
     private suspend fun insertDeposit(db: AppDatabase, card: DebitCard, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = dateOf(millis)
         val key = keyOf(sender, body, date)
+        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
         if (db.debitDao().similarDeposits(card.id, parsed.amount, date).isNotEmpty()) return Result.DUPLICATE
-        val id = db.debitDao().insertDeposit(DebitDeposit(cardId = card.id, amount = parsed.amount, date = date, label = "SMS deposit", smsKey = key))
+        val id = db.debitDao().insertDeposit(DebitDeposit(cardId = card.id, amount = parsed.amount, date = date, label = "SMS deposit", smsKey = key, smsBody = body))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEPOSIT
     }
 
@@ -225,9 +228,10 @@ object SmsImporter {
     private suspend fun insertAtmTransfer(db: AppDatabase, card: DebitCard, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
         val date = dateOf(millis)
         val key = keyOf(sender, body, date)
+        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
         val desc = parsed.merchant ?: "ATM"
         if (db.expenseDao().similar(parsed.amount, date, desc).isNotEmpty()) return Result.DUPLICATE
-        val id = db.transferDao().insert(Transfer(fromRef = "D:" + card.id, toRef = "CASH", amount = parsed.amount, date = date, note = "ATM " + desc, smsKey = key))
+        val id = db.transferDao().insert(Transfer(fromRef = "D:" + card.id, toRef = "CASH", amount = parsed.amount, date = date, note = "ATM " + desc, smsKey = key, smsBody = body))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
@@ -253,6 +257,7 @@ object SmsImporter {
         if (parsed.debit) return insertDebitExpense(ctx, db, null, parsed, sender, body, millis)
         val date = dateOf(millis)
         val key = keyOf(sender, body, date)
+        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
         val desc = parsed.merchant ?: "SMS purchase"
         val cat = Prefs.categoryFor(ctx, desc)
         // Already imported earlier (also catches old rows without a key, and rows in the Trash)?
@@ -260,11 +265,11 @@ object SmsImporter {
         if (same.any { it.smsKey == key }) return Result.DUPLICATE
         val keyless = same.firstOrNull { it.smsKey == null }
         if (keyless != null) {
-            db.purchaseDao().update(keyless.copy(smsKey = key))
+            db.purchaseDao().update(keyless.copy(smsKey = key, smsBody = body))
             return Result.DUPLICATE
         }
         val id = db.purchaseDao().insertIgnore(
-            Purchase(cardId = card.id, amount = parsed.amount, purchaseDate = date, description = desc, category = cat, smsKey = key)
+            Purchase(cardId = card.id, amount = parsed.amount, purchaseDate = date, description = desc, category = cat, smsKey = key, smsBody = body)
         )
         return if (id == -1L) Result.DUPLICATE else Result.ADDED
     }
@@ -311,7 +316,7 @@ object SmsImporter {
     }
 
     private fun ImportStats.with(r: Result, text: String): ImportStats {
-        val sk = if (r == Result.UNPARSED || r == Result.IGNORED || r == Result.NO_CARD) skipped + SkippedMsg(text.take(120), reasonOf(r, text)) else skipped
+        val sk = if (r == Result.UNPARSED || r == Result.IGNORED || r == Result.NO_CARD || r == Result.DELETED) skipped + SkippedMsg(text.take(120), reasonOf(r, text)) else skipped
         val wn = if (r == Result.ADDED_UNSURE) warnings + SkippedMsg(text.take(120), "No card digits in the message - saved on credit") else warnings
         return when (r) {
             Result.ADDED_UNSURE -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, warnings = wn)
@@ -321,6 +326,7 @@ object SmsImporter {
             Result.DUPLICATE -> copy(scanned = scanned + 1, duplicate = duplicate + 1)
             Result.UNPARSED -> copy(scanned = scanned + 1, unparsed = unparsed + 1, skipped = sk)
             Result.IGNORED -> copy(scanned = scanned + 1, ignored = ignored + 1, skipped = sk)
+            Result.DELETED -> copy(scanned = scanned + 1, ignored = ignored + 1, skipped = sk)
             Result.NO_CARD -> copy(otherSenders = otherSenders + 1)
         }
     }
@@ -417,6 +423,7 @@ object SmsImporter {
             val byWord = if (wordDebit) matchDebit(allDebits, m.address).firstOrNull() ?: allDebits.singleOrNull() else null
             val target = byL4 ?: byWord ?: continue
             val key = keyOf(m.address, m.body, dateOf(m.date))
+            if (db.deletedSmsDao().has(key) > 0) continue
             val wrong = db.purchaseDao().byKey(key)
             if (wrong.isEmpty()) continue
             wrong.forEach { db.purchaseDao().update(it.copy(deletedAt = System.currentTimeMillis())); moved++ }
@@ -424,5 +431,11 @@ object SmsImporter {
             if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT) imported++
         }
         return moved to imported
+    }
+
+    /** Finds the original text of an SMS already on the phone by its stored key (for rows imported before the text was saved). */
+    fun findBodyByKey(ctx: Context, key: String, days: Int = 370): String? {
+        for (m in readInbox(ctx, days)) if (keyOf(m.address, m.body, dateOf(m.date)) == key) return m.body
+        return null
     }
 }

@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,8 +62,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private fun num(v: Double) = if (v % 1.0 == 0.0) v.toLong().toString() else v.toString()
-private fun whole(v: Double) = money(v).substringBefore('.')
+private fun num(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
+private fun whole(v: Double) = money(v)
 
 val DEBIT_COLORS = listOf(0xFF2F7BFF.toInt(), 0xFFF26B3A.toInt(), 0xFF4CC9A0.toInt(), 0xFFF7B731.toInt(), 0xFFB39DDB.toInt())
 val CREDIT_GRADS = listOf(0xFFE5622F, 0xFF5B6CFF, 0xFF2E9E7A, 0xFFB06AD8)
@@ -180,15 +181,19 @@ fun rankBetween(prev: Double?, next: Double?, desc: Boolean): Double {
 }
 
 /** Tap-and-hold drag that steps one row at a time; the caller clamps the move to its group.
- *  Steps move a local copy instantly; onDrop fires once when the finger lifts so the caller saves one rank. */
+ *  Steps move a local copy instantly; onDrop fires once when the finger lifts so the caller saves one rank.
+ *  [stepPx] returns how far the finger must travel for the next step in a direction - the height of the
+ *  block being crossed - so jumping a tall block never fires extra steps. Callers must wrap each row in
+ *  key(itemId) so the held row keeps its gesture and state while the order changes. */
 @Composable
-fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, content: @Composable () -> Unit) {
+fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, stepPx: (Int) -> Float = { 0f }, content: @Composable () -> Unit) {
     var drag by remember { mutableStateOf(0f) }
     var acc by remember { mutableStateOf(0f) }
     var rowPx by remember { mutableStateOf(0f) }
     val fallbackPx = with(LocalDensity.current) { 52.dp.toPx() }
     val curStep by rememberUpdatedState(onStep)
     val curDrop by rememberUpdatedState(onDrop)
+    val curStepPx by rememberUpdatedState(stepPx)
     Box(
         Modifier.onSizeChanged { if (it.height > 0) rowPx = it.height.toFloat() }
             .offset { IntOffset(0, drag.toInt()) }
@@ -199,10 +204,15 @@ fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, content: @Composa
                     onDragCancel = { acc = 0f; drag = 0f; curDrop() }
                 ) { change, d ->
                     change.consume()
-                    val step = if (rowPx > 1f) rowPx else fallbackPx
                     acc += d.y
-                    while (acc >= step) { curStep(1); acc -= step }
-                    while (acc <= -step) { curStep(-1); acc += step }
+                    var guard = 0
+                    while (guard++ < 24) {
+                        val dir = if (acc > 0f) 1 else -1
+                        val need = curStepPx(dir).takeIf { it > 1f } ?: (if (rowPx > 1f) rowPx else fallbackPx)
+                        if (dir == 1 && acc >= need) { curStep(1); acc -= need }
+                        else if (dir == -1 && acc <= -need) { curStep(-1); acc += need }
+                        else break
+                    }
                     drag = acc
                 }
             }
@@ -316,6 +326,7 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
         val net = ls.sumOf { it.amountNum }
         GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net)) { toggled[k] = !open }
         if (open) ls.forEach { l ->
+            key(l.key) {
             TxRow(l, onStep = if (onRank != null) ({ d ->
                 val cur = dragOrder[k]?.let { orderBy(base, it) } ?: base
                 val i = cur.indexOfFirst { it.key == l.key }
@@ -340,6 +351,7 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
                     }
                 }
             })
+            }
         }
     }
 }

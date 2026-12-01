@@ -572,25 +572,52 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
 
     payTarget?.let { s ->
-        var from by remember(s.card.id) { mutableStateOf<Int?>(null) }
+        var amountText by remember(s.card.id) { mutableStateOf(numText(s.dueAmount)) }
+        var payer by remember(s.card.id) { mutableStateOf<String>("none") }  // "none", "D:<id>", "C:<id>"
+        var badAmount by remember(s.card.id) { mutableStateOf(false) }
+        val otherCredit = cards.filter { it.id != s.card.id }
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { payTarget = null },
             title = { Text("Mark paid - ${s.card.label}") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("${money(s.dueAmount)} due")
-                    Text("Pay from debit (optional)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it; badAmount = false },
+                        label = { Text("Amount paid (EGP)") },
+                        supportingText = { Text(if (badAmount) "Enter a valid amount" else "Owed now: ${money(s.dueAmount)}. Paying more keeps the extra as credit on this card.") },
+                        isError = badAmount,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    Text("Pay from", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        androidx.compose.material3.FilterChip(from == null, { from = null }, { Text("None") })
-                        debitCards.forEach { d -> androidx.compose.material3.FilterChip(from == d.id, { from = d.id }, { Text(d.name + (d.last4?.let { " $it" } ?: "")) }) }
+                        androidx.compose.material3.FilterChip(payer == "none", { payer = "none" }, { Text("None") })
                     }
+                    if (debitCards.isNotEmpty()) {
+                        Text("Debit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            debitCards.forEach { d -> androidx.compose.material3.FilterChip(payer == "D:" + d.id, { payer = "D:" + d.id }, { Text(d.name + (d.last4?.let { " $it" } ?: "")) }) }
+                        }
+                    }
+                    if (otherCredit.isNotEmpty()) {
+                        Text("Credit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            otherCredit.forEach { c -> androidx.compose.material3.FilterChip(payer == "C:" + c.id, { payer = "C:" + c.id }, { Text(c.label) }) }
+                        }
+                    }
+                    if (payer.startsWith("C:")) Text("Paying from another credit card adds the amount to that card's owed. It is a transfer, not an expense.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
+                    val amount = amountText.replace(",", "").toDoubleOrNull()
+                    if (amount == null || amount < 0) { badAmount = true; return@TextButton }
                     val items = s.dueItems
                     val card0 = s.card
-                    vm.payStatement(card0, items, debitCards.firstOrNull { it.id == from }, s.dueAmount)
+                    val fromDebit = if (payer.startsWith("D:")) debitCards.firstOrNull { "D:" + it.id == payer } else null
+                    val fromCredit = if (payer.startsWith("C:")) cards.firstOrNull { "C:" + it.id == payer } else null
+                    vm.payStatement(card0, items, fromDebit, fromCredit, amount, s.dueAmount)
                     payTarget = null
                     scope.launch {
                         val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
@@ -641,10 +668,21 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             } else null
         )
     }
+    var smsSourceText by remember { mutableStateOf<String?>(null) }
+    var smsSourceLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(purchaseTarget?.second?.id, expenseTarget?.first?.id) {
+        val key = purchaseTarget?.second?.let { if (it.smsBody == null) it.smsKey else null }
+            ?: expenseTarget?.first?.let { if (it.smsBody == null) it.smsKey else null }
+        smsSourceText = null
+        smsSourceLoading = key != null
+        if (key != null) vm.lookupSmsBody(key) { found -> smsSourceText = found; smsSourceLoading = false }
+    }
     purchaseTarget?.let { (card, p) ->
         PurchaseDialog(
             card = card,
             initial = p,
+            sourceText = smsSourceText,
+            sourceLoading = smsSourceLoading,
             onArchive = if (p != null) ({ vm.savePurchases(listOf(p.copy(archived = !p.archived))); purchaseTarget = null }) else null,
             today = today,
             onDismiss = { purchaseTarget = null },
@@ -685,6 +723,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     expenseTarget?.let { (e, type) ->
         ExpenseDialog(
             initial = e, defaultType = type, presetDebitId = expensePresetDebit, debitCards = debitCards,
+            sourceText = smsSourceText, sourceLoading = smsSourceLoading,
             onArchive = if (e != null) ({ vm.saveExpense(e.copy(archived = !e.archived)); expenseTarget = null; expensePresetDebit = null }) else null,
             onDismiss = { expenseTarget = null; expensePresetDebit = null },
             onSave = { vm.saveExpense(it); expenseTarget = null; expensePresetDebit = null },
@@ -815,12 +854,15 @@ fun CreditTransactionsCard(
             }
             val active = purchases.filter { !it.archived }
             if (active.isEmpty() && purchases.none { it.archived }) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val groupsAll = Calculator.groupPurchases(s.card, active)
+            // Fully paid purchases leave the month groups and collect in the collapsed "Paid" section at the bottom.
+            val fullyPaid = active.filter { it.paidInstallments >= it.months.coerceAtLeast(1) }
+            val groupsAll = Calculator.groupPurchases(s.card, active.filter { it.paidInstallments < it.months.coerceAtLeast(1) })
             val groups = if (sortNewest) groupsAll.reversed() else groupsAll
             val toggled = remember { mutableStateMapOf<String, Boolean>() }
             val firstOpen = groups.firstOrNull { !it.allPaid }?.key
             val dragOrder = remember { androidx.compose.runtime.mutableStateMapOf<String, List<Int>>() }
             val draggedId = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+            val blockHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Float>() }
             groups.forEach { g ->
                 val open = toggled[g.key] ?: (g.key == firstOpen)
                 Row(
@@ -830,28 +872,23 @@ fun CreditTransactionsCard(
                     Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
                     Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                // Paid purchases sit at the end of the group; marking unpaid returns a row to its normal place.
                 val dated = if (sortNewest) g.entries.reversed() else g.entries
-                val paidP = dated.map { it.p }.distinct().filter { p -> dated.filter { it.p.id == p.id }.all { it.paid } }.map { it.id }.toSet()
-                val sortedEs = dated.sortedBy { if (it.p.id in paidP) 1 else 0 }
                 val ord = dragOrder[g.key]
-                val es = if (ord != null) sortedEs.sortedWith(compareBy({ ord.indexOf(it.p.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.k })) else sortedEs
+                val es = if (ord != null) dated.sortedWith(compareBy({ ord.indexOf(it.p.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.k })) else dated
                 val plist = es.map { it.p }.distinct()
-                if (open) es.forEach { e ->
-                    val p = e.p
-                    key(p.id, e.k) {
-                        PurchaseRow(e, onEditPurchase, onTrashPurchase,
-                            onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
-                            onArchive = { onSavePurchases(listOf(p.copy(archived = true))) },
+                // One draggable block per purchase, keyed by its id, so a held block keeps its gesture while the order changes.
+                if (open) plist.forEach { pu ->
+                    key(pu.id) {
+                        ReorderBox(
                             onStep = { d ->
                                 val cur = dragOrder[g.key] ?: plist.map { it.id }
-                                val i = cur.indexOf(p.id)
+                                val i = cur.indexOf(pu.id)
                                 val j = i + d
                                 if (i >= 0 && j in cur.indices) {
                                     val o = cur.toMutableList()
                                     o.add(j, o.removeAt(i))
                                     dragOrder[g.key] = o
-                                    draggedId[g.key] = p.id
+                                    draggedId[g.key] = pu.id
                                 }
                             },
                             onDrop = {
@@ -871,7 +908,42 @@ fun CreditTransactionsCard(
                                         if (r != Calculator.pEff(line)) onSavePurchases(listOf(line.copy(rank = r)))
                                     }
                                 }
-                            })
+                            },
+                            stepPx = { dir ->
+                                val cur = dragOrder[g.key] ?: plist.map { it.id }
+                                val i = cur.indexOf(pu.id)
+                                val nb = cur.getOrNull(i + dir)
+                                (nb?.let { blockHeights[it] } ?: blockHeights[pu.id]) ?: 0f
+                            }
+                        ) {
+                            Column(Modifier.onSizeChanged { if (it.height > 0) blockHeights[pu.id] = it.height.toFloat() }) {
+                                es.filter { it.p.id == pu.id }.forEach { e ->
+                                    PurchaseRow(e, onEditPurchase, onTrashPurchase,
+                                        onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (fullyPaid.isNotEmpty()) {
+                val paidOpen = toggled["\$paid"] ?: false
+                Row(
+                    Modifier.fillMaxWidth().clickable { toggled["\$paid"] = !paidOpen }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (paidOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Paid" + if (paidOpen) "" else "  (${fullyPaid.size})", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (paidOpen) {
+                    val paidSorted = fullyPaid.sortedWith(compareBy({ if (sortNewest) -Calculator.pEff(it) else Calculator.pEff(it) }))
+                    paidSorted.forEach { p ->
+                        key("paid", p.id) {
+                            PurchaseRow(Calculator.Entry(p, p.months.coerceAtLeast(1) - 1, Calculator.installmentOf(p), true), onEditPurchase, onTrashPurchase,
+                                onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
+                                onArchive = { onSavePurchases(listOf(p.copy(archived = true))) })
+                        }
                     }
                 }
             }
@@ -910,10 +982,10 @@ fun CreditTransactionsCard(
 @Composable
 fun PurchaseRow(
     e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
-    onFlag: () -> Unit, onArchive: () -> Unit, onStep: (Int) -> Unit, onDrop: () -> Unit = {}
+    onFlag: () -> Unit, onArchive: () -> Unit
 ) {
     val p = e.p
-    ReorderBox(onStep = onStep, onDrop = onDrop) {
+    run {
         Column {
             HorizontalDivider()
             SwipeActionBox(
@@ -1082,11 +1154,11 @@ fun CardDialog(
     var sender by remember { mutableStateOf(initial?.smsSender ?: "") }
     var startDay by remember { mutableStateOf(initial?.cycleStartDay?.toString() ?: "") }
     var payDay by remember { mutableStateOf(initial?.lastPayDay?.toString() ?: "") }
-    var limit by remember { mutableStateOf(initial?.creditLimit?.toString() ?: "") }
+    var limit by remember { mutableStateOf(initial?.creditLimit?.let { numText(it) } ?: "") }
     var auto by remember { mutableStateOf(initial?.autoImport ?: true) }
     var cardColor by remember { mutableStateOf(initial?.color) }
     var error by remember { mutableStateOf(false) }
-    var owedText by remember { mutableStateOf(summary?.let { if (it.remaining % 1.0 == 0.0) it.remaining.toLong().toString() else it.remaining.toString() } ?: "") }
+    var owedText by remember { mutableStateOf(summary?.let { numText(it.remaining) } ?: "") }
     var nextDue by remember { mutableStateOf(initial?.dueOverride ?: "") }
 
     AlertDialog(
@@ -1105,7 +1177,7 @@ fun CardDialog(
                 Field("Credit limit", limit, KeyboardType.Decimal) { limit = it }
                 if (summary != null) {
                     Field("Owed now", owedText, KeyboardType.Decimal) { owedText = it }
-                    if (summary.owedOverridden) TextButton(onClick = { owedText = if (summary.owedDefault % 1.0 == 0.0) summary.owedDefault.toLong().toString() else summary.owedDefault.toString() }) { Text("Reset to default (${money(summary.owedDefault)})") }
+                    if (summary.owedOverridden) TextButton(onClick = { owedText = numText(summary.owedDefault) }) { Text("Reset to default (${money(summary.owedDefault)})") }
                 }
                 DateField("Change only the next due date", nextDue, true) { nextDue = it }
                 Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1171,9 +1243,11 @@ fun PurchaseDialog(
     onDismiss: () -> Unit,
     onSave: (Purchase) -> Unit,
     onDelete: (() -> Unit)?,
-    onArchive: (() -> Unit)? = null
+    onArchive: (() -> Unit)? = null,
+    sourceText: String? = null,
+    sourceLoading: Boolean = false
 ) {
-    var amount by remember { mutableStateOf(initial?.amount?.toString() ?: "") }
+    var amount by remember { mutableStateOf(initial?.amount?.let { numText(it) } ?: "") }
     var purchaseDate by remember { mutableStateOf(initial?.purchaseDate ?: today.toString()) }
     var settlement by remember { mutableStateOf(initial?.settlementDate ?: "") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
@@ -1226,6 +1300,17 @@ fun PurchaseDialog(
                     TextButton(onClick = { amountV?.let { refundText = numText(it) } }) { Text("Full refund") }
                 }
                 if (error) Text("Please check the values", color = MaterialTheme.colorScheme.error)
+                if (initial != null) {
+                    HorizontalDivider()
+                    Text("Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    when {
+                        initial.smsBody != null -> Text(initial.smsBody, style = MaterialTheme.typography.bodySmall)
+                        initial.smsKey != null && sourceLoading -> Text("Looking for the original SMS on the phone...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        initial.smsKey != null && sourceText != null -> Text(sourceText, style = MaterialTheme.typography.bodySmall)
+                        initial.smsKey != null -> Text("Imported from SMS; the message is no longer on the phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else -> Text("Added manually - no source.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text("Move to Trash", color = MaterialTheme.colorScheme.error)
@@ -1280,7 +1365,8 @@ fun PurchaseDialog(
     )
 }
 
-private fun numText(d: Double): String = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+fun fmt2(d: Double): String = String.format(Locale.US, "%.2f", d)
+private fun numText(d: Double): String = fmt2(d)
 
 
 @Composable

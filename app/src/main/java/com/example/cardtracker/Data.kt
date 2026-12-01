@@ -34,7 +34,8 @@ data class Card(
     @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,   // position on the main screen
     val owedOverride: Double? = null,  // owed amount typed by hand; null = calculated from purchases
     @ColumnInfo(defaultValue = "1") val autoImport: Boolean = true,  // live SMS import on/off for this card
-    val color: Int? = null  // free card color; null = automatic
+    val color: Int? = null,  // free card color; null = automatic
+    @ColumnInfo(defaultValue = "0") val prepaid: Double = 0.0  // paid more than owed; offsets future owed
 )
 
 val Card.label: String
@@ -70,7 +71,8 @@ data class Purchase(
     @ColumnInfo(defaultValue = "0") val isTransfer: Boolean = false,  // money moved to another account: owed, but not spending
     val photo: String? = null,                                      // file name of the attached photo
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,  // hidden in the Archive
-    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0,         // manual drag position; 0 = natural date order
+    val smsBody: String? = null       // original SMS text when imported from one
 )
 
 // ---------- DAOs ----------
@@ -126,6 +128,19 @@ interface PurchaseDao {
     suspend fun byKey(key: String): List<Purchase>
 }
 
+/** SMS keys of entries the user deleted forever, so imports never bring them back. */
+@Entity(tableName = "deleted_sms_keys")
+data class DeletedSmsKey(@PrimaryKey val smsKey: String, val deletedAt: Long = 0)
+
+@Dao
+interface DeletedSmsDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun add(key: DeletedSmsKey)
+    @Insert(onConflict = OnConflictStrategy.IGNORE) suspend fun addAll(keys: List<DeletedSmsKey>)
+    @Query("SELECT COUNT(*) FROM deleted_sms_keys WHERE smsKey = :key") suspend fun has(key: String): Int
+    @Query("SELECT smsKey FROM deleted_sms_keys") suspend fun all(): List<String>
+    @Query("DELETE FROM deleted_sms_keys") suspend fun clear()
+}
+
 // ---------- Database ----------
 
 val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -167,7 +182,8 @@ data class Expense(
     val debitCardId: Int? = null,   // which debit card paid (debit expenses only)
     val photo: String? = null,      // file name of the attached photo
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0,         // manual drag position; 0 = natural date order
+    val smsBody: String? = null       // original SMS text when imported from one
 )
 
 @Entity(tableName = "debit_cards")
@@ -192,7 +208,8 @@ data class DebitDeposit(
     val label: String = "",
     val smsKey: String? = null,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0,         // manual drag position; 0 = natural date order
+    val smsBody: String? = null       // original SMS text when imported from one
 )
 
 /** Money moved between accounts. Refs: "C:<cardId>" credit, "D:<cardId>" debit, "CASH", "EXT" (outside the app). */
@@ -209,7 +226,8 @@ data class Transfer(
     val purchaseId: Int? = null,     // credit side: the purchase row that raised the owed amount
     val feePurchaseId: Int? = null,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
-    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0          // manual drag position; 0 = natural date order
+    @ColumnInfo(defaultValue = "0") val rank: Double = 0.0,         // manual drag position; 0 = natural date order
+    val smsBody: String? = null       // original SMS text when imported from one
 )
 
 @Dao
@@ -392,6 +410,17 @@ val MIGRATION_12_13 = object : Migration(12, 13) {
     }
 }
 
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE cards ADD COLUMN prepaid REAL NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE purchases ADD COLUMN smsBody TEXT")
+        db.execSQL("ALTER TABLE expenses ADD COLUMN smsBody TEXT")
+        db.execSQL("ALTER TABLE debit_deposits ADD COLUMN smsBody TEXT")
+        db.execSQL("ALTER TABLE transfers ADD COLUMN smsBody TEXT")
+        db.execSQL("CREATE TABLE IF NOT EXISTS deleted_sms_keys (smsKey TEXT NOT NULL PRIMARY KEY, deletedAt INTEGER NOT NULL DEFAULT 0)")
+    }
+}
+
 val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE purchases ADD COLUMN flagged INTEGER NOT NULL DEFAULT 0")
@@ -399,9 +428,10 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class], version = 13, exportSchema = false)
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class, DeletedSmsKey::class], version = 14, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
+    abstract fun deletedSmsDao(): DeletedSmsDao
     abstract fun purchaseDao(): PurchaseDao
     abstract fun expenseDao(): ExpenseDao
     abstract fun recurringDao(): RecurringDao
@@ -418,7 +448,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14).build().also { INSTANCE = it }
             }
     }
 }

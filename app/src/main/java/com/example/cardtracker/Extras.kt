@@ -393,7 +393,7 @@ fun SettingsDialog(
     toast: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var budget by remember { mutableStateOf(Prefs.budget(ctx).let { if (it > 0) (if (it % 1.0 == 0.0) it.toLong().toString() else it.toString()) else "" }) }
+    var budget by remember { mutableStateOf(Prefs.budget(ctx).let { if (it > 0) fmt2(it) else "" }) }
     var reminders by remember { mutableStateOf(Prefs.reminders(ctx)) }
     var lock by remember { mutableStateOf(Prefs.lock(ctx)) }
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->

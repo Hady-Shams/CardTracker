@@ -67,7 +67,7 @@ fun monthCategorySpend(purchases: List<Purchase>, expenses: List<Expense>, ym: Y
 }
 
 private val C_RED = Color(0xFFE53935)
-private fun whole(v: Double) = money(v).substringBefore('.')
+private fun whole(v: Double) = money(v)
 
 @Composable
 private fun Tile(color: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -166,7 +166,7 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
     Text("Green below 80%, orange from 80%, red from 100%.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
     if (editMonthly) {
-        var txt by remember { mutableStateOf(if (monthly > 0) monthly.toLong().toString() else "") }
+        var txt by remember { mutableStateOf(if (monthly > 0) fmt2(monthly) else "") }
         AlertDialog(
             onDismissRequest = { editMonthly = false },
             title = { Text("Monthly budget") },
@@ -180,7 +180,7 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
     }
     editCat?.let { current ->
         var cat by remember { mutableStateOf(current.ifBlank { null }) }
-        var txt by remember { mutableStateOf(budgets[current]?.let { it.toLong().toString() } ?: "") }
+        var txt by remember { mutableStateOf(budgets[current]?.let { fmt2(it) } ?: "") }
         var err by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editCat = null },
@@ -256,7 +256,7 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
     if (adding || edit != null) {
         val init = edit
         var name by remember { mutableStateOf(init?.name ?: "") }
-        var amount by remember { mutableStateOf(init?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
+        var amount by remember { mutableStateOf(init?.amount?.let { fmt2(it) } ?: "") }
         var yearly by remember { mutableStateOf(init?.yearly ?: false) }
         var date by remember { mutableStateOf(init?.nextDate ?: today.toString()) }
         var err by remember { mutableStateOf(false) }
@@ -349,7 +349,7 @@ fun SafeDetailContent(
     if (adding || edit != null) {
         val init = edit
         var label by remember { mutableStateOf(init?.label ?: "") }
-        var amount by remember { mutableStateOf(init?.amount?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: "") }
+        var amount by remember { mutableStateOf(init?.amount?.let { fmt2(it) } ?: "") }
         var date by remember { mutableStateOf(init?.date ?: today.toString()) }
         var err by remember { mutableStateOf(false) }
         val close = { adding = false; edit = null }

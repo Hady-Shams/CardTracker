@@ -92,7 +92,8 @@ object Calculator {
         }
 
         val computed = unpaid.sumOf { it.amount }
-        val remaining = card.owedOverride ?: computed
+        // Money paid ahead (overpayment) offsets what is still owed until it is used up.
+        val remaining = (card.owedOverride ?: computed).let { if (card.owedOverride != null) it else (it - card.prepaid).coerceAtLeast(0.0) }
 
         val dueDate = unpaid.minOfOrNull { it.date }
         val dueNow = unpaid.filter { it.date == dueDate }
@@ -104,11 +105,11 @@ object Calculator {
             remaining = remaining,
             available = card.creditLimit - remaining,
             dueDate = shownDue,
-            dueAmount = dueNow.sumOf { it.amount },
+            dueAmount = (dueNow.sumOf { it.amount } - card.prepaid).coerceAtLeast(0.0),
             dueItems = dueNow.map { it.purchase }.distinct(),
             overdue = shownDue != null && shownDue.isBefore(today),
             overridden = shownDue != dueDate,
-            owedDefault = computed,
+            owedDefault = (computed - card.prepaid).coerceAtLeast(0.0),
             owedOverridden = card.owedOverride != null
         )
     }
