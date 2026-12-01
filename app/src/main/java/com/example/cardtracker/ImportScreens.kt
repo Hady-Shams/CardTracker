@@ -18,6 +18,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -29,6 +31,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -152,9 +155,32 @@ fun ImportDialog(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = periodMode == 1, onClick = { periodMode = 1 }, label = { Text("From date") })
-                    OutlinedTextField(value = fromDate, onValueChange = { fromDate = it.take(10) }, singleLine = true,
-                        placeholder = { Text("01-02-2026") }, modifier = Modifier.width(130.dp))
-                    Text(if (periodMode == 0 || days != null) "" else "use day-month-year", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    var pickDate by remember { mutableStateOf(false) }
+                    Box {
+                        OutlinedTextField(value = fromDate, onValueChange = {}, readOnly = true, singleLine = true,
+                            placeholder = { Text("Tap to pick") }, modifier = Modifier.width(130.dp))
+                        Box(Modifier.matchParentSize().clickable { periodMode = 1; pickDate = true })
+                    }
+                    if (pickDate) {
+                        val init = dmy(fromDate) ?: java.time.LocalDate.now()
+                        val dpState = rememberDatePickerState(
+                            initialSelectedDateMillis = init.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+                        )
+                        DatePickerDialog(
+                            onDismissRequest = { pickDate = false },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    dpState.selectedDateMillis?.let {
+                                        fromDate = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                                            .format(java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy"))
+                                    }
+                                    pickDate = false
+                                }) { Text("OK") }
+                            },
+                            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } }
+                        ) { DatePicker(state = dpState) }
+                    }
+                    Text(if (periodMode == 0 || days != null) "" else "pick a date", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
@@ -179,6 +205,8 @@ fun PickMessagesDialog(
 ) {
     val selected = remember { mutableStateMapOf<Long, Boolean>() }
     var cardId by remember { mutableStateOf(SmsImporter.matchCards(cards, sender).firstOrNull()?.id) }
+    var query by remember { mutableStateOf("") }
+    val shown = messages.filter { query.isBlank() || it.body.contains(query, ignoreCase = true) }
     val picked = messages.filter { selected[it.id] == true }
     val card = cards.firstOrNull { it.id == cardId }
 
@@ -190,12 +218,17 @@ fun PickMessagesDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
                     Text("Add to card:", Modifier.padding(top = 12.dp, end = 4.dp))
                     CardPicker(cards, cardId, "Choose a card") { cardId = it }
-                    TextButton(onClick = { messages.forEach { selected[it.id] = true } }) { Text("Select all") }
+                    TextButton(onClick = { shown.forEach { selected[it.id] = true } }) { Text("Select all") }
                     TextButton(onClick = { selected.clear() }) { Text("Clear") }
                 }
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    label = { Text("Search in these messages") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (messages.isEmpty()) item { Text("No messages from this sender in the last 90 days.") }
-                    items(messages, key = { it.id }) { m ->
+                    if (shown.isEmpty()) item { Text(if (messages.isEmpty()) "No messages from this sender in the last 90 days." else "Nothing matches this search.") }
+                    items(shown, key = { it.id }) { m ->
                         Row(
                             Modifier.fillMaxWidth().clickable { selected[m.id] = selected[m.id] != true },
                             verticalAlignment = Alignment.Top

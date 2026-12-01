@@ -133,6 +133,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.debitDao().update(c.copy(startBalance = c.startBalance + (typed - current)))
     }
 
+    /**
+     * One-time fix for pre-9.4 imports: debit SMS that landed on a credit card move to the Trash
+     * (reversible) and are imported onto the debit card. Runs automatically once after the update;
+     * also available from Settings. The done flag is only set when SMS were actually readable.
+     */
+    fun runImportRepair(auto: Boolean = false) = viewModelScope.launch {
+        val ctx = getApplication<Application>()
+        try {
+            val res = withContext(Dispatchers.IO) { SmsImporter.repairCreditDebit(ctx) }
+            if (res != null) {
+                Prefs.setRepairV94Done(ctx)
+                val (moved, imported) = res
+                if (moved > 0) message.value = "Import repair: moved $moved credit purchase(s) to the Trash and imported $imported onto the debit card. Restore any from the Trash if one was right."
+                else if (!auto) message.value = "Nothing to repair - no debit SMS found on your credit cards."
+            } else if (!auto) message.value = "No SMS could be read. Check the SMS permission."
+        } catch (e: SecurityException) {
+            if (!auto) message.value = "SMS permission is missing"
+        }
+    }
+
     fun importDebit(c: DebitCard, days: Int) = viewModelScope.launch {
         try {
             val st = withContext(Dispatchers.IO) { SmsImporter.importDebitCard(getApplication(), c, days) }

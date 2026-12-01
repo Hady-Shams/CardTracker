@@ -44,6 +44,8 @@ object Prefs {
     fun setSortNewest(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest", v).apply()
     fun dark(c: Context): Boolean = p(c).getBoolean("dark", true)
     fun setDark(c: Context, v: Boolean) = p(c).edit().putBoolean("dark", v).apply()
+    fun repairV94Done(c: Context): Boolean = p(c).getBoolean("repairV94Done", false)
+    fun setRepairV94Done(c: Context) = p(c).edit().putBoolean("repairV94Done", true).apply()
 
     val defaultCategories = listOf("Shopping", "Food", "Bills", "Transport", "Health", "Entertainment", "Other")
     fun categories(c: Context): List<String> {

@@ -120,6 +120,10 @@ interface PurchaseDao {
     /** Same amount, day and merchant, trashed ones included. */
     @Query("SELECT * FROM purchases WHERE amount = :amount AND purchaseDate = :date AND LOWER(description) = LOWER(:desc)")
     suspend fun similar(amount: Double, date: String, desc: String): List<Purchase>
+
+    /** Active purchases imported from one exact SMS. */
+    @Query("SELECT * FROM purchases WHERE smsKey = :key AND deletedAt IS NULL")
+    suspend fun byKey(key: String): List<Purchase>
 }
 
 // ---------- Database ----------

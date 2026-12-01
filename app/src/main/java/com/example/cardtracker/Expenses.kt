@@ -346,8 +346,15 @@ fun ExpensesPage(
         val days0 = shown.groupBy { it.date }
         val dayKeys = days0.keys.sorted().let { if (sortNewest) it.reversed() else it }
         val lineCol = MaterialTheme.colorScheme.outlineVariant
+        // While a row is held, a local order copy moves instantly; one rank is saved when the finger lifts.
+        val homeDrag = remember { androidx.compose.runtime.mutableStateMapOf<String, List<String>>() }
+        val homeDragged = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+        fun txKey(t: Tx): String = t.purchase?.let { "P" + it.id } ?: ("E" + (t.expense?.id ?: 0))
+        fun orderDay(base: List<Tx>, ord: List<String>): List<Tx> =
+            base.sortedBy { t -> ord.indexOf(txKey(t)).let { i -> if (i < 0) Int.MAX_VALUE else i } }
         dayKeys.forEach { date ->
-            val txs = days0[date]!!.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
+            val baseTxs = days0[date]!!.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
+            val txs = homeDrag[date]?.let { orderDay(baseTxs, it) } ?: baseTxs
             val label = runCatching {
                 val d = LocalDate.parse(date)
                 "${d.dayOfWeek.name.take(3).lowercase().replaceFirstChar { it.uppercase() }} ${d.dayOfMonth} ${d.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }}"
@@ -363,14 +370,31 @@ fun ExpensesPage(
                         Text((if (open) "\u25BE  " else "\u25B8  ") + label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
                         Text(money(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (open) txs.forEachIndexed { txIdx, tx ->
+                    if (open) txs.forEach { tx ->
                         val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
                         val flagged = tx.purchase?.flagged == true || tx.expense?.flagged == true
                         ReorderBox(onStep = { d ->
-                            val j = txIdx + d
-                            if (j in txs.indices) {
-                                val r = movedRank(txs.map { it.eff() }, txIdx, j, sortNewest)
-                                tx.purchase?.let { onRankPurchase(it, r) } ?: tx.expense?.let { onRankExpense(it, r) }
+                            val cur = homeDrag[date]?.let { orderDay(baseTxs, it) } ?: baseTxs
+                            val i = cur.indexOfFirst { txKey(it) == txKey(tx) }
+                            val j = i + d
+                            if (i >= 0 && j in cur.indices) {
+                                val o = cur.map { txKey(it) }.toMutableList()
+                                o.add(j, o.removeAt(i))
+                                homeDrag[date] = o
+                                homeDragged[date] = txKey(tx)
+                            }
+                        }, onDrop = {
+                            val o = homeDrag.remove(date)
+                            val dk = homeDragged.remove(date)
+                            if (o != null && dk != null) {
+                                val byKey = baseTxs.associateBy { txKey(it) }
+                                val others = o.filter { it != dk }.mapNotNull { byKey[it] }
+                                val to = o.indexOf(dk)
+                                val moved = byKey[dk]
+                                if (moved != null && to >= 0) {
+                                    val r = rankBetween(others.getOrNull(to - 1)?.eff(), others.getOrNull(to)?.eff(), sortNewest)
+                                    if (r != moved.eff()) moved.purchase?.let { onRankPurchase(it, r) } ?: moved.expense?.let { onRankExpense(it, r) }
+                                }
                             }
                         }) {
                             SwipeTxRow(

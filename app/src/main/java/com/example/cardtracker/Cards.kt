@@ -2,9 +2,11 @@ package com.example.cardtracker
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -26,10 +29,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card as M3Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -160,26 +168,44 @@ fun movedRank(effs: List<Double>, from: Int, to: Int, desc: Boolean = true): Dou
     return r
 }
 
-/** Tap-and-hold drag that steps one row at a time; the caller clamps the move to its group. */
+/** Rank between two neighbors in display order (desc = newest first); a null side is an open end. */
+fun rankBetween(prev: Double?, next: Double?, desc: Boolean): Double {
+    val down = if (desc) -1.0 else 1.0
+    return when {
+        prev != null && next != null -> (prev + next) / 2.0
+        next != null -> next - down * 1e-4
+        prev != null -> prev + down * 1e-4
+        else -> 0.0
+    }
+}
+
+/** Tap-and-hold drag that steps one row at a time; the caller clamps the move to its group.
+ *  Steps move a local copy instantly; onDrop fires once when the finger lifts so the caller saves one rank. */
 @Composable
-fun ReorderBox(onStep: (Int) -> Unit, content: @Composable () -> Unit) {
+fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, content: @Composable () -> Unit) {
     var drag by remember { mutableStateOf(0f) }
     var acc by remember { mutableStateOf(0f) }
-    val stepPx = with(LocalDensity.current) { 52.dp.toPx() }
+    var rowPx by remember { mutableStateOf(0f) }
+    val fallbackPx = with(LocalDensity.current) { 52.dp.toPx() }
+    val curStep by rememberUpdatedState(onStep)
+    val curDrop by rememberUpdatedState(onDrop)
     Box(
-        Modifier.offset { IntOffset(0, drag.toInt()) }.pointerInput(Unit) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = { acc = 0f; drag = 0f },
-                onDragEnd = { acc = 0f; drag = 0f },
-                onDragCancel = { acc = 0f; drag = 0f }
-            ) { change, d ->
-                change.consume()
-                acc += d.y
-                while (acc >= stepPx) { onStep(1); acc -= stepPx }
-                while (acc <= -stepPx) { onStep(-1); acc += stepPx }
-                drag = acc
+        Modifier.onSizeChanged { if (it.height > 0) rowPx = it.height.toFloat() }
+            .offset { IntOffset(0, drag.toInt()) }
+            .pointerInput(Unit) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { acc = 0f; drag = 0f },
+                    onDragEnd = { acc = 0f; drag = 0f; curDrop() },
+                    onDragCancel = { acc = 0f; drag = 0f; curDrop() }
+                ) { change, d ->
+                    change.consume()
+                    val step = if (rowPx > 1f) rowPx else fallbackPx
+                    acc += d.y
+                    while (acc >= step) { curStep(1); acc -= step }
+                    while (acc <= -step) { curStep(-1); acc += step }
+                    drag = acc
+                }
             }
-        }
     ) { content() }
 }
 
@@ -237,7 +263,7 @@ fun monthTitle(key: String): String = runCatching {
 }.getOrDefault(key)
 
 @Composable
-fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null) {
+fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDrop: () -> Unit = {}) {
     val row: @Composable () -> Unit = {
         SwipeActionBox(flagged = l.flagged, dim = dim, onArchive = l.onArchive, onTrash = l.onTrash, onFlag = l.onFlag, onClick = l.onClick) {
             val nameCol = if (dim || l.kind == 2) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
@@ -256,7 +282,7 @@ fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null) {
             Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
         }
     }
-    if (onStep != null && !dim) ReorderBox(onStep) { row() } else row()
+    if (onStep != null && !dim) ReorderBox(onStep, onDrop) { row() } else row()
 }
 
 @Composable
@@ -269,7 +295,8 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
     }
 }
 
-/** Transactions grouped by calendar month; the first month starts open. Drag reorders inside a month only. */
+/** Transactions grouped by calendar month; the first month starts open. Drag reorders inside a month only.
+ *  While a row is held, a local order copy moves instantly and one rank is saved when the finger lifts. */
 @Composable
 fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null) {
     if (lines.isEmpty()) return
@@ -277,17 +304,42 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
     val byMonth = sorted.groupBy { it.date.take(7) }
     val keys = byMonth.keys.sorted().let { if (sortNewest) it.reversed() else it }
     val toggled = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val dragOrder = remember { androidx.compose.runtime.mutableStateMapOf<String, List<String>>() }
+    val draggedKey = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val firstKey = keys.firstOrNull()
+    fun orderBy(base: List<TxLine>, ord: List<String>): List<TxLine> =
+        base.sortedBy { l -> ord.indexOf(l.key).let { i -> if (i < 0) Int.MAX_VALUE else i } }
     keys.forEach { k ->
-        val ls = byMonth[k]!!
+        val base = byMonth[k]!!
+        val ls = dragOrder[k]?.let { orderBy(base, it) } ?: base
         val open = toggled[k] ?: (k == firstKey)
         val net = ls.sumOf { it.amountNum }
         GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net)) { toggled[k] = !open }
-        if (open) ls.forEachIndexed { i, l ->
+        if (open) ls.forEach { l ->
             TxRow(l, onStep = if (onRank != null) ({ d ->
+                val cur = dragOrder[k]?.let { orderBy(base, it) } ?: base
+                val i = cur.indexOfFirst { it.key == l.key }
                 val j = i + d
-                if (j in ls.indices) onRank(l, movedRank(ls.map { it.eff() }, i, j, sortNewest))
-            }) else null)
+                if (i >= 0 && j in cur.indices) {
+                    val o = cur.map { it.key }.toMutableList()
+                    o.add(j, o.removeAt(i))
+                    dragOrder[k] = o
+                    draggedKey[k] = l.key
+                }
+            }) else null, onDrop = {
+                val o = dragOrder.remove(k)
+                val dk = draggedKey.remove(k)
+                if (o != null && dk != null && onRank != null) {
+                    val byKey = base.associateBy { it.key }
+                    val others = o.filter { it != dk }.mapNotNull { byKey[it] }
+                    val to = o.indexOf(dk)
+                    val line = byKey[dk]
+                    if (line != null && to >= 0) {
+                        val r = rankBetween(others.getOrNull(to - 1)?.eff(), others.getOrNull(to)?.eff(), sortNewest)
+                        if (r != line.eff()) onRank(line, r)
+                    }
+                }
+            })
         }
     }
 }
@@ -473,6 +525,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DebitImportDialog(cards: List<DebitCard>, initial: DebitCard?, onImport: (DebitCard, Int) -> Unit, onDismiss: () -> Unit) {
     var sel by remember { mutableStateOf(initial ?: cards.firstOrNull()) }
@@ -500,8 +553,31 @@ fun DebitImportDialog(cards: List<DebitCard>, initial: DebitCard?, onImport: (De
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(periodMode == 1, { periodMode = 1 }, { Text("From date") })
-                        OutlinedTextField(value = fromDate, onValueChange = { fromDate = it.take(10) }, singleLine = true,
-                            placeholder = { Text("01-02-2026") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(130.dp))
+                        var pickDate by remember { mutableStateOf(false) }
+                        Box {
+                            OutlinedTextField(value = fromDate, onValueChange = {}, readOnly = true, singleLine = true,
+                                placeholder = { Text("Tap to pick") }, modifier = Modifier.width(130.dp))
+                            Box(Modifier.matchParentSize().clickable { periodMode = 1; pickDate = true })
+                        }
+                        if (pickDate) {
+                            val init = dmy(fromDate) ?: java.time.LocalDate.now()
+                            val dpState = rememberDatePickerState(
+                                initialSelectedDateMillis = init.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
+                            )
+                            DatePickerDialog(
+                                onDismissRequest = { pickDate = false },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        dpState.selectedDateMillis?.let {
+                                            fromDate = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate()
+                                                .format(java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy"))
+                                        }
+                                        pickDate = false
+                                    }) { Text("OK") }
+                                },
+                                dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } }
+                            ) { DatePicker(state = dpState) }
+                        }
                     }
                 }
             }
@@ -526,6 +602,17 @@ fun ImportReportDialog(st: ImportStats, onDismiss: () -> Unit) {
                     }
                 }
                 if (st.otherSenders > 0) Text("${st.otherSenders} messages from other senders were not read.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (st.warnings.isNotEmpty()) {
+                    Text("Worth checking", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                    Text("These messages had no card digits, so they were saved on the credit card. If one was really a debit purchase, delete it here and import it from the debit card's Import SMS.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    st.warnings.take(20).forEach { wmsg ->
+                        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).padding(10.dp)) {
+                            Text(wmsg.text, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(wmsg.reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        }
+                    }
+                }
                 if (st.skipped.isNotEmpty()) {
                     Text("Skipped messages", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
                     st.skipped.take(40).forEach { s ->
@@ -571,6 +658,36 @@ fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit
     )
 }
 
+/** A slider whose track shows the colors it picks: rainbow for hue, white-to-color for saturation, black-to-color for brightness. */
+@Composable
+private fun ColorSlider(value: Float, colors: List<Color>, onChange: (Float) -> Unit) {
+    var w by remember { mutableStateOf(0f) }
+    val thumbPx = with(LocalDensity.current) { 18.dp.toPx() }
+    Box(
+        Modifier.fillMaxWidth().height(26.dp).onSizeChanged { w = it.width.toFloat() }
+            .pointerInput(Unit) {
+                detectTapGestures { p -> if (w > 0) onChange((p.x / w).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    if (w > 0) onChange((change.position.x / w).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(12.dp)
+                .background(Brush.horizontalGradient(colors), RoundedCornerShape(6.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
+        )
+        if (w > 0) {
+            val x = with(LocalDensity.current) { ((w - thumbPx) * value.coerceIn(0f, 1f)).toDp() }
+            Box(Modifier.offset(x = x).size(18.dp).background(Color.White, CircleShape).border(2.dp, Color(0xFF9A9AA5), CircleShape))
+        }
+    }
+}
+
 /** Free color choice: preview, hex box, hue / saturation / brightness sliders and a few quick colors. */
 @Composable
 fun ColorPicker(color: Int, onChange: (Int) -> Unit) {
@@ -589,12 +706,25 @@ fun ColorPicker(color: Int, onChange: (Int) -> Unit) {
                 label = { Text("Hex") }, prefix = { Text("#") }, singleLine = true, modifier = Modifier.weight(1f)
             )
         }
+        val hueColors = remember { (0..360 step 30).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it.toFloat(), 1f, 1f))) } }
+        val satColors = remember(hsv[0]) {
+            listOf(
+                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0f, 1f))),
+                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)))
+            )
+        }
+        val briColors = remember(hsv[0], hsv[1]) {
+            listOf(
+                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 0f))),
+                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f)))
+            )
+        }
         Text("Hue", style = MaterialTheme.typography.labelSmall)
-        androidx.compose.material3.Slider(hsv[0], { push(it, hsv[1].coerceAtLeast(0.05f), hsv[2].coerceAtLeast(0.2f)) }, valueRange = 0f..360f)
+        ColorSlider(hsv[0] / 360f, hueColors) { push(it * 360f, hsv[1].coerceAtLeast(0.05f), hsv[2].coerceAtLeast(0.2f)) }
         Text("Saturation", style = MaterialTheme.typography.labelSmall)
-        androidx.compose.material3.Slider(hsv[1], { push(hsv[0], it, hsv[2]) }, valueRange = 0f..1f)
+        ColorSlider(hsv[1], satColors) { push(hsv[0], it, hsv[2]) }
         Text("Brightness", style = MaterialTheme.typography.labelSmall)
-        androidx.compose.material3.Slider(hsv[2], { push(hsv[0], hsv[1], it) }, valueRange = 0f..1f)
+        ColorSlider(hsv[2], briColors) { push(hsv[0], hsv[1], it) }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             DEBIT_COLORS.forEach { c -> Box(Modifier.size(26.dp).background(Color(c), RoundedCornerShape(13.dp)).clickable { onChange(c) }) }
         }

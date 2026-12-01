@@ -157,6 +157,10 @@ private fun smsGranted(ctx: android.content.Context) = SMS_PERMISSIONS.all {
 @Composable
 fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, onThemeChanged: (Boolean) -> Unit = {}) {
     val ctx = LocalContext.current
+    // One-time after 9.4: move debit SMS that older versions put on credit (only when SMS are already readable).
+    LaunchedEffect(Unit) {
+        if (!Prefs.repairV94Done(ctx) && smsGranted(ctx)) vm.runImportRepair(auto = true)
+    }
     val cards by vm.cards.collectAsState()
     val purchases by vm.purchases.collectAsState()
     val trash by vm.trash.collectAsState()
@@ -440,6 +444,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         },
                         onLockChanged = onLockChanged,
                         onThemeChanged = onThemeChanged,
+                        onRepairImport = { vm.runImportRepair() },
                         toast = { vm.message.value = it }
                     )
                 }
@@ -814,6 +819,8 @@ fun CreditTransactionsCard(
             val groups = if (sortNewest) groupsAll.reversed() else groupsAll
             val toggled = remember { mutableStateMapOf<String, Boolean>() }
             val firstOpen = groups.firstOrNull { !it.allPaid }?.key
+            val dragOrder = remember { androidx.compose.runtime.mutableStateMapOf<String, List<Int>>() }
+            val draggedId = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
             groups.forEach { g ->
                 val open = toggled[g.key] ?: (g.key == firstOpen)
                 Row(
@@ -823,7 +830,12 @@ fun CreditTransactionsCard(
                     Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
                     Text(g.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 }
-                val es = if (sortNewest) g.entries.reversed() else g.entries
+                // Paid purchases sit at the end of the group; marking unpaid returns a row to its normal place.
+                val dated = if (sortNewest) g.entries.reversed() else g.entries
+                val paidP = dated.map { it.p }.distinct().filter { p -> dated.filter { it.p.id == p.id }.all { it.paid } }.map { it.id }.toSet()
+                val sortedEs = dated.sortedBy { if (it.p.id in paidP) 1 else 0 }
+                val ord = dragOrder[g.key]
+                val es = if (ord != null) sortedEs.sortedWith(compareBy({ ord.indexOf(it.p.id).let { i -> if (i < 0) Int.MAX_VALUE else i } }, { it.k })) else sortedEs
                 val plist = es.map { it.p }.distinct()
                 if (open) es.forEach { e ->
                     val p = e.p
@@ -832,15 +844,31 @@ fun CreditTransactionsCard(
                             onFlag = { onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
                             onArchive = { onSavePurchases(listOf(p.copy(archived = true))) },
                             onStep = { d ->
-                                val i = plist.indexOfFirst { it.id == p.id }
+                                val cur = dragOrder[g.key] ?: plist.map { it.id }
+                                val i = cur.indexOf(p.id)
                                 val j = i + d
-                                if (i >= 0 && j in plist.indices) {
-                                    val a = plist[i]
-                                    val b = plist[j]
-                                    if (a.purchaseDate == b.purchaseDate && a.rank == 0.0 && b.rank == 0.0) {
-                                        onSavePurchases(listOf(a.copy(manualOrder = b.manualOrder), b.copy(manualOrder = a.manualOrder)))
-                                    } else {
-                                        onSavePurchases(listOf(p.copy(rank = movedRank(plist.map { Calculator.pEff(it) }, i, j, sortNewest))))
+                                if (i >= 0 && j in cur.indices) {
+                                    val o = cur.toMutableList()
+                                    o.add(j, o.removeAt(i))
+                                    dragOrder[g.key] = o
+                                    draggedId[g.key] = p.id
+                                }
+                            },
+                            onDrop = {
+                                val o = dragOrder.remove(g.key)
+                                val did = draggedId.remove(g.key)
+                                if (o != null && did != null) {
+                                    val byId = plist.associateBy { it.id }
+                                    val others = o.filter { it != did }.mapNotNull { byId[it] }
+                                    val to = o.indexOf(did)
+                                    val line = byId[did]
+                                    if (line != null && to >= 0) {
+                                        val r = rankBetween(
+                                            others.getOrNull(to - 1)?.let { Calculator.pEff(it) },
+                                            others.getOrNull(to)?.let { Calculator.pEff(it) },
+                                            sortNewest
+                                        )
+                                        if (r != Calculator.pEff(line)) onSavePurchases(listOf(line.copy(rank = r)))
                                     }
                                 }
                             })
@@ -882,10 +910,10 @@ fun CreditTransactionsCard(
 @Composable
 fun PurchaseRow(
     e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
-    onFlag: () -> Unit, onArchive: () -> Unit, onStep: (Int) -> Unit
+    onFlag: () -> Unit, onArchive: () -> Unit, onStep: (Int) -> Unit, onDrop: () -> Unit = {}
 ) {
     val p = e.p
-    ReorderBox(onStep = onStep) {
+    ReorderBox(onStep = onStep, onDrop = onDrop) {
         Column {
             HorizontalDivider()
             SwipeActionBox(

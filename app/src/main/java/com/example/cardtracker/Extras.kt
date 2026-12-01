@@ -389,6 +389,7 @@ fun SettingsDialog(
     onRestorePicked: () -> Unit,
     onLockChanged: (Boolean) -> Unit,
     onThemeChanged: (Boolean) -> Unit = {},
+    onRepairImport: () -> Unit = {},
     toast: (String) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -435,6 +436,10 @@ fun SettingsDialog(
                 else { Prefs.setLock(ctx, on); lock = on; onLockChanged(on) }
             })
         }
+        HorizontalDivider()
+        Text("Card imports", style = MaterialTheme.typography.titleMedium)
+        Text("If debit SMS ever landed on a credit card, this moves those purchases to the Trash and imports the messages onto the right debit card. Anything wrong can be restored from the Trash.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onRepairImport) { Text("Repair card imports") }
         HorizontalDivider()
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text("Saves all cards and purchases to a file you choose (Drive, Downloads...). Restore replaces everything in the app with the file.", style = MaterialTheme.typography.bodySmall)

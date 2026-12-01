@@ -140,7 +140,8 @@ data class ImportStats(
     val creditAdded: Int = 0,
     val debitAdded: Int = 0,
     val depositAdded: Int = 0,
-    val skipped: List<SkippedMsg> = emptyList()
+    val skipped: List<SkippedMsg> = emptyList(),
+    val warnings: List<SkippedMsg> = emptyList()
 ) {
     fun describe(days: Int): String =
         if (scanned == 0) {
@@ -155,7 +156,7 @@ data class ImportStats(
 }
 
 object SmsImporter {
-    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD }
+    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE }
 
     private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
@@ -268,21 +269,27 @@ object SmsImporter {
         return if (id == -1L) Result.DUPLICATE else Result.ADDED
     }
 
-    /** Live/bulk path: the card (credit or debit) is found from the sender and the last 4 digits. */
+    /** Live/bulk path: the card (credit or debit) is found from the sender and the last 4 digits.
+     *  Debit wins whenever the message's last 4 belong to any debit card, or the text says debit - a debit SMS never lands on credit. */
     suspend fun handle(ctx: Context, sender: String, body: String, millis: Long, live: Boolean = false): Result {
         val db = AppDatabase.get(ctx)
         val credit = matchCards(db.cardDao().all(), sender)
-        val debits = matchDebit(db.debitDao().all(), sender)
+        val allDebits = db.debitDao().all()
+        val debits = matchDebit(allDebits, sender)
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
         val l4 = SmsParser.last4Of(body)
         val parsed = SmsParser.parse(body)
         val wordDebit = parsed?.debit ?: SmsParser.isDebit(body)
+        // Digits win: a debit card that owns the last 4 takes the message even when its sender field is empty.
         val debitByL4 = debits.firstOrNull { l4 != null && it.last4 == l4 }
+            ?: allDebits.firstOrNull { l4 != null && it.last4 == l4 }
         val creditByL4 = credit.firstOrNull { l4 != null && it.last4 == l4 }
         val toDebit: DebitCard? = when {
             debitByL4 != null -> debitByL4
             creditByL4 != null -> null
             wordDebit && debits.isNotEmpty() -> debits.first()
+            wordDebit && allDebits.size == 1 -> allDebits.first()
+            wordDebit -> return Result.IGNORED   // debit words but several debit cards and no digits: skip, never credit
             credit.isEmpty() -> debits.first()
             else -> null
         }
@@ -297,12 +304,17 @@ object SmsImporter {
         // Several cards from the same sender: pick by last 4 digits when the message has them.
         val card = creditByL4 ?: credit.firstOrNull { it.last4 == null } ?: credit.first()
         if (live && !card.autoImport) return Result.IGNORED
-        return insertCredit(ctx, db, card, parsed, sender, body, millis)
+        val r = insertCredit(ctx, db, card, parsed, sender, body, millis)
+        // No digits and no debit words while a debit card shares this sender: added on credit, but flag it in the report.
+        val unsure = r == Result.ADDED && l4 == null && !wordDebit && debits.isNotEmpty()
+        return if (unsure) Result.ADDED_UNSURE else r
     }
 
     private fun ImportStats.with(r: Result, text: String): ImportStats {
         val sk = if (r == Result.UNPARSED || r == Result.IGNORED || r == Result.NO_CARD) skipped + SkippedMsg(text.take(120), reasonOf(r, text)) else skipped
+        val wn = if (r == Result.ADDED_UNSURE) warnings + SkippedMsg(text.take(120), "No card digits in the message - saved on credit") else warnings
         return when (r) {
+            Result.ADDED_UNSURE -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, warnings = wn)
             Result.ADDED -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1)
             Result.ADDED_DEBIT -> copy(scanned = scanned + 1, added = added + 1, debitAdded = debitAdded + 1)
             Result.ADDED_DEPOSIT -> copy(scanned = scanned + 1, added = added + 1, depositAdded = depositAdded + 1)
@@ -383,5 +395,34 @@ object SmsImporter {
         var st = ImportStats()
         for (m in readInbox(ctx, days)) st = st.with(handle(ctx, m.address, m.body, m.date), m.body)
         return st
+    }
+
+    /**
+     * One-time repair for imports made before 9.4: credit purchases whose SMS belongs to a debit card
+     * move to the Trash (reversible) and the message is imported onto that debit card (deduped by its SMS key).
+     * Returns (moved to trash, imported to debit), or null when no SMS could be read at all.
+     */
+    suspend fun repairCreditDebit(ctx: Context, days: Int = 370): Pair<Int, Int>? {
+        val db = AppDatabase.get(ctx)
+        val inbox = readInbox(ctx, days)
+        if (inbox.isEmpty()) return null
+        val allDebits = db.debitDao().all()
+        if (allDebits.isEmpty()) return 0 to 0
+        var moved = 0
+        var imported = 0
+        for (m in inbox) {
+            val l4 = SmsParser.last4Of(m.body)
+            val wordDebit = SmsParser.isDebit(m.body)
+            val byL4 = allDebits.firstOrNull { l4 != null && it.last4 == l4 }
+            val byWord = if (wordDebit) matchDebit(allDebits, m.address).firstOrNull() ?: allDebits.singleOrNull() else null
+            val target = byL4 ?: byWord ?: continue
+            val key = keyOf(m.address, m.body, dateOf(m.date))
+            val wrong = db.purchaseDao().byKey(key)
+            if (wrong.isEmpty()) continue
+            wrong.forEach { db.purchaseDao().update(it.copy(deletedAt = System.currentTimeMillis())); moved++ }
+            val r = toDebitCard(ctx, db, target, m.address, m.body, m.date)
+            if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT) imported++
+        }
+        return moved to imported
     }
 }
