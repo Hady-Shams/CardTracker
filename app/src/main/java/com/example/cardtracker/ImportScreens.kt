@@ -89,6 +89,7 @@ fun ImportDialog(
     cards: List<Card>,
     debitCards: List<DebitCard> = emptyList(),
     debitMode: Boolean = false,
+    otherUse: (String) -> String? = { null },
     onCancel: () -> Unit,
     onAddCard: () -> Unit,
     onPickMessages: (String) -> Unit,
@@ -155,6 +156,9 @@ fun ImportDialog(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            otherUse(s.address)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (debitMode) DebitPicker(debitCards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }
                                 else CardPicker(cards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }

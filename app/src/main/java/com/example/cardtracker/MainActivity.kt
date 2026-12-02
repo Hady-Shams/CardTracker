@@ -768,6 +768,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             cards = if (importDebitMode) emptyList() else cards,
             debitCards = if (importDebitMode) debitCards else emptyList(),
             debitMode = importDebitMode,
+            otherUse = { addr ->
+                if (importDebitMode) SmsImporter.matchCards(cards, addr).takeIf { it.isNotEmpty() }?.let { l -> "Also used by credit card: " + l.joinToString { it.name } + ". You can still assign it to a debit card here." }
+                else SmsImporter.matchDebit(debitCards, addr).takeIf { it.isNotEmpty() }?.let { l -> "Also used by debit card: " + l.joinToString { it.name } + ". You can still assign it to a credit card here." }
+            },
             onCancel = { vm.closeImport() },
             onAddCard = { vm.closeImport(); if (importDebitMode) { editingDebit = null; showDebitDialog = true } else { editingCard = null; showCardDialog = true } },
             onPickMessages = { vm.openPick(it) },

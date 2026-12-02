@@ -423,7 +423,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (newVal != card.smsSender) dao.update(card.copy(smsSender = newVal))
                 }
             }
-            val stats = withContext(Dispatchers.IO) { SmsImporter.importInbox(getApplication(), days) }
+            val stats = withContext(Dispatchers.IO) { SmsImporter.importInboxCredit(getApplication(), days) }
             message.value = stats.describe(days); if (stats.scanned > 0) report.value = stats
         } catch (e: SecurityException) {
             message.value = "SMS permission is missing"
@@ -445,7 +445,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (newVal != card.smsSender) dao.update(card.copy(smsSender = newVal))
                 }
             }
-            val stats = withContext(Dispatchers.IO) { SmsImporter.importInbox(getApplication(), days) }
+            val stats = withContext(Dispatchers.IO) { SmsImporter.importInboxDebit(getApplication(), days) }
             message.value = stats.describe(days); if (stats.scanned > 0) report.value = stats
         } catch (e: SecurityException) {
             message.value = "SMS permission is missing"

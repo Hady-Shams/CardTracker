@@ -422,6 +422,50 @@ object SmsImporter {
         return st
     }
 
+    /** Debit-only bulk import: only senders assigned to debit cards, never touches credit; messages ending in a credit card's last 4 are left out. */
+    suspend fun importInboxDebit(ctx: Context, days: Int = 30): ImportStats {
+        val db = AppDatabase.get(ctx)
+        val credits = db.cardDao().all()
+        val debits = db.debitDao().all()
+        var st = ImportStats()
+        val lastBal = mutableMapOf<Int, Double>()
+        for (m in readInbox(ctx, days)) {
+            val matched = matchDebit(debits, m.address)
+            if (matched.isEmpty()) { st = st.copy(otherSenders = st.otherSenders + 1); continue }
+            val l4 = SmsParser.last4Of(m.body)
+            val card: DebitCard? = if (l4 == null) matched.first()
+            else matched.firstOrNull { it.last4 == l4 } ?: matched.firstOrNull { it.last4 == null }
+            if (card == null || (l4 != null && card.last4 == null && credits.any { it.last4 == l4 })) {
+                val why = if (credits.any { it.last4 == l4 }) "Belongs to a credit card ending $l4" else "Other card ending $l4"
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), why))
+                continue
+            }
+            val r = toDebitCard(ctx, db, card, m.address, m.body, m.date)
+            if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT || r == Result.DUPLICATE) SmsParser.balanceOf(m.body)?.let { lastBal[card.id] = it }
+            st = st.with(r, m.body)
+        }
+        lastBal.forEach { (id, b) -> syncBalance(db, id, b) }
+        return st
+    }
+
+    /** Credit-only bulk import: messages that belong to a debit card (its last 4, or debit words on a debit sender) are left out. */
+    suspend fun importInboxCredit(ctx: Context, days: Int = 30): ImportStats {
+        val db = AppDatabase.get(ctx)
+        val debits = db.debitDao().all()
+        var st = ImportStats()
+        for (m in readInbox(ctx, days)) {
+            val l4 = SmsParser.last4Of(m.body)
+            val toDebit = (l4 != null && debits.any { it.last4 == l4 }) ||
+                (l4 == null && SmsParser.isDebit(m.body) && matchDebit(debits, m.address).isNotEmpty())
+            if (toDebit) {
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Belongs to a debit card"))
+                continue
+            }
+            st = st.with(handle(ctx, m.address, m.body, m.date), m.body)
+        }
+        return st
+    }
+
     /**
      * One-time repair for imports made before 9.4: credit purchases whose SMS belongs to a debit card
      * move to the Trash (reversible) and the message is imported onto that debit card (deduped by its SMS key).
