@@ -221,7 +221,7 @@ fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, stepPx: (Int) -> 
 
 /** Row with swipe actions: right swipe marks, left swipe reveals Archive and Trash buttons. */
 @Composable
-fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Unit)?, onTrash: (() -> Unit)?, onFlag: (() -> Unit)?, onClick: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Unit)?, onTrash: (() -> Unit)?, onFlag: (() -> Unit)?, onClick: () -> Unit, arrangement: Arrangement.Horizontal = Arrangement.SpaceBetween, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
     val openPx = with(LocalDensity.current) { 180.dp.toPx() }
@@ -262,7 +262,7 @@ fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Uni
                     )
                 }
                 .clickable { if (off != 0f) off = 0f else onClick() },
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = arrangement,
             verticalAlignment = Alignment.CenterVertically
         ) { content() }
     }
@@ -304,7 +304,7 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
         if (right.isNotEmpty()) Text(right, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Box(Modifier.padding(start = indent.dp, top = 4.dp, bottom = 4.dp)) {
-        if (swipeArchive != null) SwipeActionBox(flagged = false, onArchive = swipeArchive, onTrash = null, onFlag = null, onClick = onToggle, content = content)
+        if (swipeArchive != null) SwipeActionBox(flagged = false, onArchive = swipeArchive, onTrash = null, onFlag = null, onClick = onToggle, arrangement = Arrangement.Start, content = content)
         else Row(Modifier.fillMaxWidth().clickable { onToggle() }, verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }

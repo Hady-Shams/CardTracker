@@ -951,7 +951,7 @@ fun CreditTransactionsCard(
                 SwipeActionBox(flagged = false,
                     onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
                     onTrash = null, onFlag = null,
-                    onClick = { toggled[g.key] = !open }) {
+                    onClick = { toggled[g.key] = !open }, arrangement = Arrangement.Start) {
                     Text(if (open) "\u25BE " else "\u25B8 ", color = acc)
                     Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                 }
@@ -1025,7 +1025,7 @@ fun CreditTransactionsCard(
                         SwipeActionBox(flagged = false,
                             onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
                             onTrash = null, onFlag = null,
-                            onClick = { toggled["\$paid:" + g.key] = !gOpen }) {
+                            onClick = { toggled["\$paid:" + g.key] = !gOpen }, arrangement = Arrangement.Start) {
                             Text(if (gOpen) "\u25BE " else "\u25B8 ", color = acc)
                             Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                         }
