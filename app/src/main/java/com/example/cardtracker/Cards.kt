@@ -8,12 +8,14 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -221,12 +223,13 @@ fun ReorderBox(onStep: (Int) -> Unit, onDrop: () -> Unit = {}, stepPx: (Int) -> 
 
 /** Row with swipe actions: right swipe marks, left swipe reveals Archive and Trash buttons. */
 @Composable
-fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Unit)?, onTrash: (() -> Unit)?, onFlag: (() -> Unit)?, onClick: () -> Unit, arrangement: Arrangement.Horizontal = Arrangement.SpaceBetween, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Unit)?, onTrash: (() -> Unit)?, onFlag: (() -> Unit)?, onClick: () -> Unit, arrangement: Arrangement.Horizontal = Arrangement.SpaceBetween, header: Boolean = false, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
     val openPx = with(LocalDensity.current) { 180.dp.toPx() }
     val loPx = if (onArchive != null || onTrash != null) -openPx else 0f
-    Box(Modifier.fillMaxWidth().onSizeChanged { w = it.width.coerceAtLeast(1) }) {
+    val hdrBg = androidx.compose.material3.CardDefaults.cardColors().containerColor
+    Box(Modifier.fillMaxWidth().then(if (header) Modifier.clip(RoundedCornerShape(12.dp)) else Modifier).onSizeChanged { w = it.width.coerceAtLeast(1) }) {
         if (off < 0f) {
             Row(Modifier.matchParentSize().background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp)).padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -245,6 +248,7 @@ fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Uni
         }
         Row(
             Modifier.fillMaxWidth()
+                .then(if (header) Modifier.heightIn(min = 48.dp).background(hdrBg) else Modifier)
                 .offset { IntOffset(off.toInt(), 0) }
                 .pointerInput(flagged, dim, onArchive != null, onTrash != null, onFlag != null) {
                     detectHorizontalDragGestures(
@@ -304,7 +308,7 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
         if (right.isNotEmpty()) Text(right, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Box(Modifier.padding(start = indent.dp, top = 4.dp, bottom = 4.dp)) {
-        if (swipeArchive != null) SwipeActionBox(flagged = false, onArchive = swipeArchive, onTrash = null, onFlag = null, onClick = onToggle, arrangement = Arrangement.Start, content = content)
+        if (swipeArchive != null) SwipeActionBox(flagged = false, onArchive = swipeArchive, onTrash = null, onFlag = null, onClick = onToggle, arrangement = Arrangement.Start, header = true, content = content)
         else Row(Modifier.fillMaxWidth().clickable { onToggle() }, verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
@@ -437,7 +441,7 @@ fun DebitPage(
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {},
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
-    headerMode: Int = 0, headerCustom: Int = 0, onGroupArchived: (List<TxLine>) -> Unit = {}
+    headerModeOf: (Int) -> Int = { 0 }, headerCustomOf: (Int) -> Int = { 0 }, onHeaderColor: (DebitCard) -> Unit = {}, onGroupArchived: (List<TxLine>) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val pager = rememberPagerState(initialPage = selected.coerceIn(0, (cards.size - 1).coerceAtLeast(0)), pageCount = { cards.size })
@@ -466,7 +470,10 @@ fun DebitPage(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Transactions", fontWeight = FontWeight.Bold)
-                        TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                            HeaderColorMenu { onHeaderColor(c) }
+                        }
                     }
                     val all = mutableListOf<TxLine>()
                     expenses.filter { it.debitCardId == c.id && !it.archived }.forEach { e ->
@@ -487,7 +494,7 @@ fun DebitPage(
                             onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                     }
                     if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    MonthGrouped(all, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> Color(c.color) }, onGroupArchived = onGroupArchived)
+                    MonthGrouped(all, sortNewest, onRank, accent = when (headerModeOf(c.id)) { 1 -> null; 2 -> Color(headerCustomOf(c.id)); else -> Color(c.color) }, onGroupArchived = onGroupArchived)
                 }
             }
         }
@@ -756,4 +763,17 @@ fun HeaderPill(text: String, filled: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.padding(start = 6.dp).background(bg, RoundedCornerShape(16.dp)).clickable { onClick() }.padding(horizontal = 12.dp, vertical = 7.dp)
     ) { Text(text, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) }
+}
+
+
+/** The "..." next to the sort button in a Transactions card; holds "Group header color". */
+@Composable
+fun HeaderColorMenu(onHeaderColor: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            androidx.compose.material3.DropdownMenuItem(text = { Text("Group header color") }, onClick = { open = false; onHeaderColor() })
+        }
+    }
 }

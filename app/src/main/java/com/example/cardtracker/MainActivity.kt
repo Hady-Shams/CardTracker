@@ -183,9 +183,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var showDebitDialog by remember { mutableStateOf(false) }
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
     var importDebitMode by remember { mutableStateOf(false) }
-    var showHeaderColor by remember { mutableStateOf(false) }
-    var headerMode by remember { mutableStateOf(Prefs.headerColorMode(ctx)) }
-    var headerCustom by remember { mutableStateOf(Prefs.headerColorCustom(ctx)) }
+    var hdrTarget by remember { mutableStateOf<String?>(null) }
+    var hdrVer by remember { mutableStateOf(0) }
+    fun hdrModeOf(k: String): Int { hdrVer; return Prefs.hdrMode(ctx, k) }
+    fun hdrCustomOf(k: String): Int { hdrVer; return Prefs.hdrCustom(ctx, k) }
     var transferTarget by remember { mutableStateOf<Triple<Transfer?, String?, Int>?>(null) } // transfer, preset from, kind 0=normal 1=cash deposit 2=cash withdrawal
     var payTarget by remember { mutableStateOf<CardSummary?>(null) }
     var depositTarget by remember { mutableStateOf<Pair<DebitCard, DebitDeposit?>?>(null) }
@@ -379,7 +380,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 if (!hasSms) permLauncher.launch(SMS_PERMISSIONS)
                                 else { importDebitMode = cardsMode == 1; vm.openImport() }
                             })
-                            DropdownMenuItem(text = { Text("Group header color") }, onClick = { topMenu = false; showHeaderColor = true })
                             DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
                         }
@@ -506,7 +506,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onAddDeposit = { depositTarget = it to null },
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
-                    headerMode = headerMode, headerCustom = headerCustom, onGroupArchived = groupArchiveUndo
+                    headerModeOf = { hdrModeOf("D:" + it) }, headerCustomOf = { hdrCustomOf("D:" + it) },
+                    onHeaderColor = { hdrTarget = "D:" + it.id }, onGroupArchived = groupArchiveUndo
                 )
             }
             if (cardsMode == 2) item(key = "cashpage") {
@@ -518,7 +519,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onOpenExpense = { expenseTarget = it to it.type },
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
-                    headerMode = headerMode, headerCustom = headerCustom, onGroupArchived = groupArchiveUndo
+                    headerMode = hdrModeOf("CASH"), headerCustom = hdrCustomOf("CASH"),
+                    onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo
                 )
             }
             if (false && cardsMode == 0 && selCredit != null) item(key = "totals") {
@@ -572,7 +574,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 val ci = creditSel.coerceIn(0, (summaries.size - 1).coerceAtLeast(0))
                 CreditTransactionsCard(
                     s = s, today = today,
-                    accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]) },
+                    onHeaderColor = { hdrTarget = "C:" + s.card.id },
+                    accent = when (hdrModeOf("C:" + s.card.id)) { 1 -> null; 2 -> Color(hdrCustomOf("C:" + s.card.id)); else -> s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]) },
                     onArchiveGroup = { ps ->
                         vm.savePurchases(ps.map { it.copy(archived = true) })
                         scope.launch {
@@ -744,22 +747,23 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             } else null
         )
     }
-    if (showHeaderColor) {
+    hdrTarget?.let { key ->
+        val mode = hdrModeOf(key)
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showHeaderColor = false },
+            onDismissRequest = { hdrTarget = null },
             title = { Text("Group header color") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Card color", 1 to "Default", 2 to "Custom color").forEach { (mode, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { headerMode = mode; Prefs.setHeaderColorMode(ctx, mode) }, verticalAlignment = Alignment.CenterVertically) {
-                            androidx.compose.material3.RadioButton(selected = headerMode == mode, onClick = { headerMode = mode; Prefs.setHeaderColorMode(ctx, mode) })
+                    listOf(0 to "Card color", 1 to "Default", 2 to "Custom color").forEach { (m, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { Prefs.setHdrMode(ctx, key, m); hdrVer++ }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = mode == m, onClick = { Prefs.setHdrMode(ctx, key, m); hdrVer++ })
                             Text(label)
                         }
                     }
-                    if (headerMode == 2) ColorPicker(headerCustom) { headerCustom = it; Prefs.setHeaderColorCustom(ctx, it) }
+                    if (mode == 2) ColorPicker(hdrCustomOf(key)) { Prefs.setHdrCustom(ctx, key, it); hdrVer++ }
                 }
             },
-            confirmButton = { TextButton(onClick = { showHeaderColor = false }) { Text("Done") } }
+            confirmButton = { TextButton(onClick = { hdrTarget = null }) { Text("Done") } }
         )
     }
     senderList?.let { list ->
@@ -902,6 +906,7 @@ fun CreditTransactionsCard(
     s: CardSummary,
     accent: Color?,
     onArchiveGroup: (List<Purchase>) -> Unit = {},
+    onHeaderColor: () -> Unit = {},
     today: LocalDate,
     purchases: List<Purchase>,
     onEditPurchase: (Purchase) -> Unit,
@@ -926,6 +931,7 @@ fun CreditTransactionsCard(
                         if (purchases.any { it.paidInstallments > 0 }) {
                             DropdownMenuItem(text = { Text("Mark unpaid") }, onClick = { txMenu = false; onUnpay() })
                         }
+                        DropdownMenuItem(text = { Text("Group header color") }, onClick = { txMenu = false; onHeaderColor() })
                         DropdownMenuItem(text = { Text("Debt by month") }, onClick = { txMenu = false; showMonths = !showMonths })
                         if (s.owedOverridden) {
                             DropdownMenuItem(text = { Text("Reset owed to default (${money(s.owedDefault)})") }, onClick = { txMenu = false; onResetOwed() })
@@ -951,7 +957,7 @@ fun CreditTransactionsCard(
                 SwipeActionBox(flagged = false,
                     onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
                     onTrash = null, onFlag = null,
-                    onClick = { toggled[g.key] = !open }, arrangement = Arrangement.Start) {
+                    onClick = { toggled[g.key] = !open }, arrangement = Arrangement.Start, header = true) {
                     Text(if (open) "\u25BE " else "\u25B8 ", color = acc)
                     Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                 }
@@ -1025,7 +1031,7 @@ fun CreditTransactionsCard(
                         SwipeActionBox(flagged = false,
                             onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
                             onTrash = null, onFlag = null,
-                            onClick = { toggled["\$paid:" + g.key] = !gOpen }, arrangement = Arrangement.Start) {
+                            onClick = { toggled["\$paid:" + g.key] = !gOpen }, arrangement = Arrangement.Start, header = true) {
                             Text(if (gOpen) "\u25BE " else "\u25B8 ", color = acc)
                             Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                         }

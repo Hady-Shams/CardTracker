@@ -69,7 +69,7 @@ fun CashPage(
     onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
-    headerMode: Int = 0, headerCustom: Int = 0, onGroupArchived: (List<TxLine>) -> Unit = {}
+    headerMode: Int = 0, headerCustom: Int = 0, onHeaderColor: () -> Unit = {}, onGroupArchived: (List<TxLine>) -> Unit = {}
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
     var edit by remember { mutableStateOf(false) }
@@ -88,7 +88,10 @@ fun CashPage(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Transactions", fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onToggleSort) { Text(if (sortNewest) "Newest first \u2193" else "Oldest first \u2191", style = MaterialTheme.typography.labelMedium) }
+                        HeaderColorMenu(onHeaderColor)
+                    }
                 }
                 val all = mutableListOf<TxLine>()
                 expenses.filter { it.type != "DEBIT" && !it.archived }.forEach { e ->

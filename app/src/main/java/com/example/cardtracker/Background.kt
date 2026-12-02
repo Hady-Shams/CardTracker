@@ -33,6 +33,10 @@ object Prefs {
     fun setHeaderColorMode(c: Context, v: Int) = p(c).edit().putInt("headerColorMode", v).apply()
     fun headerColorCustom(c: Context): Int = p(c).getInt("headerColorCustom", 0xFF5B6CFF.toInt())
     fun setHeaderColorCustom(c: Context, v: Int) = p(c).edit().putInt("headerColorCustom", v).apply()
+    fun hdrMode(c: Context, key: String): Int = p(c).getInt("hdrMode_" + key, 0)
+    fun setHdrMode(c: Context, key: String, v: Int) = p(c).edit().putInt("hdrMode_" + key, v).apply()
+    fun hdrCustom(c: Context, key: String): Int = p(c).getInt("hdrCustom_" + key, 0xFF5B6CFF.toInt())
+    fun setHdrCustom(c: Context, key: String, v: Int) = p(c).edit().putInt("hdrCustom_" + key, v).apply()
     fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)
     fun setReminders(c: Context, v: Boolean) = p(c).edit().putBoolean("reminders", v).apply()
     fun shopGroups(c: Context): Map<String, String> {
