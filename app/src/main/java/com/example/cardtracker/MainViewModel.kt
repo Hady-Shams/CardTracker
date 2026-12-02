@@ -430,6 +430,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Debit twin of applyMappingAndImport: saves senders on the debit cards, then imports the inbox. */
+    fun applyMappingAndImportDebit(mapping: Map<String, Int?>, days: Int) = viewModelScope.launch {
+        closeImport()
+        try {
+            withContext(Dispatchers.IO) {
+                val dao = db.debitDao()
+                for (card in dao.all()) {
+                    val entries = card.smsSender.orEmpty().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    val kept = entries.filter { it !in mapping.keys }
+                    val added = mapping.filter { it.value == card.id }.keys
+                    val all = (kept + added).distinct()
+                    val newVal = all.joinToString(", ").ifBlank { null }
+                    if (newVal != card.smsSender) dao.update(card.copy(smsSender = newVal))
+                }
+            }
+            val stats = withContext(Dispatchers.IO) { SmsImporter.importInbox(getApplication(), days) }
+            message.value = stats.describe(days); if (stats.scanned > 0) report.value = stats
+        } catch (e: SecurityException) {
+            message.value = "SMS permission is missing"
+        }
+    }
+
+    /** Debit twin of importSelected: imports the picked messages onto the chosen debit card. */
+    fun importSelectedDebit(card: DebitCard, msgs: List<SmsMsg>) = viewModelScope.launch {
+        closeImport()
+        val st = withContext(Dispatchers.IO) { SmsImporter.importMessagesDebit(getApplication(), card, msgs) }
+        message.value = st.summary(); report.value = st
+    }
+
     // ----- backup -----
 
     private suspend fun photoMap(): Map<String, String>? {

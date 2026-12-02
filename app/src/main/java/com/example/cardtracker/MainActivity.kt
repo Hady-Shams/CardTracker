@@ -182,8 +182,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var expensePresetDebit by remember { mutableStateOf<Int?>(null) }
     var showDebitDialog by remember { mutableStateOf(false) }
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
-    var debitImportFor by remember { mutableStateOf<DebitCard?>(null) }
-    var showDebitImport by remember { mutableStateOf(false) }
+    var importDebitMode by remember { mutableStateOf(false) }
+    var showHeaderColor by remember { mutableStateOf(false) }
+    var headerMode by remember { mutableStateOf(Prefs.headerColorMode(ctx)) }
+    var headerCustom by remember { mutableStateOf(Prefs.headerColorCustom(ctx)) }
     var transferTarget by remember { mutableStateOf<Triple<Transfer?, String?, Int>?>(null) } // transfer, preset from, kind 0=normal 1=cash deposit 2=cash withdrawal
     var payTarget by remember { mutableStateOf<CardSummary?>(null) }
     var depositTarget by remember { mutableStateOf<Pair<DebitCard, DebitDeposit?>?>(null) }
@@ -285,6 +287,21 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             'P' -> purchases.firstOrNull { it.id == id }?.let { vm.setPurchaseRank(it, r) }
         }
     }
+    val groupArchiveUndo: (List<TxLine>) -> Unit = { lines ->
+        scope.launch {
+            val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                snackbar.showSnackbar("Month archived", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+            }
+            if (r == SnackbarResult.ActionPerformed) lines.forEach { l ->
+                val id = l.key.drop(1).toIntOrNull() ?: return@forEach
+                when (l.key.firstOrNull()) {
+                    'E' -> expenses.firstOrNull { it.id == id }?.let { vm.saveExpense(it.copy(archived = false)) }
+                    'D' -> deposits.firstOrNull { it.id == id }?.let { vm.saveDeposit(it.copy(archived = false)) }
+                    'T' -> transfers.firstOrNull { it.id == id }?.let { vm.setTransferArchived(it, false) }
+                }
+            }
+        }
+    }
     val archiveLines: List<TxLine> = when (cardsMode) {
         0 -> purchases.filter { it.archived }.map { p ->
             val c = cards.firstOrNull { it.id == p.cardId }
@@ -360,9 +377,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             if (cardsMode != 2) DropdownMenuItem(text = { Text("Import SMS") }, onClick = {
                                 topMenu = false
                                 if (!hasSms) permLauncher.launch(SMS_PERMISSIONS)
-                                else if (cardsMode == 1) { debitImportFor = debitCards.getOrNull(debitSel); showDebitImport = true }
-                                else vm.openImport()
+                                else { importDebitMode = cardsMode == 1; vm.openImport() }
                             })
+                            DropdownMenuItem(text = { Text("Group header color") }, onClick = { topMenu = false; showHeaderColor = true })
                             DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
                         }
@@ -488,7 +505,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onAddExpense = { c -> expensePresetDebit = c.id; expenseTarget = null to "DEBIT" },
                     onAddDeposit = { depositTarget = it to null },
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
-                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
+                    headerMode = headerMode, headerCustom = headerCustom, onGroupArchived = groupArchiveUndo
                 )
             }
             if (cardsMode == 2) item(key = "cashpage") {
@@ -499,7 +517,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onDeposit = { transferTarget = Triple(null, null, 1) },
                     onOpenExpense = { expenseTarget = it to it.type },
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
-                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
+                    headerMode = headerMode, headerCustom = headerCustom, onGroupArchived = groupArchiveUndo
                 )
             }
             if (false && cardsMode == 0 && selCredit != null) item(key = "totals") {
@@ -553,7 +572,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 val ci = creditSel.coerceIn(0, (summaries.size - 1).coerceAtLeast(0))
                 CreditTransactionsCard(
                     s = s, today = today,
-                    accent = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]), purchases = purchases.filter { it.cardId == s.card.id },
+                    accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]) },
+                    onArchiveGroup = { ps ->
+                        vm.savePurchases(ps.map { it.copy(archived = true) })
+                        scope.launch {
+                            val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                snackbar.showSnackbar("Month archived", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                            }
+                            if (r == SnackbarResult.ActionPerformed) vm.savePurchases(ps.map { it.copy(archived = false) })
+                        }
+                    }, purchases = purchases.filter { it.cardId == s.card.id },
                     onEditPurchase = { p -> if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) } else purchaseTarget = s.card to p },
                     onTrashPurchase = { p ->
                         vm.trashPurchase(p)
@@ -679,7 +707,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onDelete = if (d != null) { { vm.deleteDeposit(d); depositTarget = null } } else null,
             onArchive = if (d != null) ({ vm.saveDeposit(d.copy(archived = !d.archived)); depositTarget = null }) else null)
     }
-    if (showDebitImport) DebitImportDialog(debitCards, debitImportFor, onImport = { c, d -> showDebitImport = false; vm.importDebit(c, d) }, onDismiss = { showDebitImport = false })
     report?.let { ImportReportDialog(it) { vm.report.value = null } }
     if (showCardDialog) {
         val current = editingCard
@@ -717,23 +744,46 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             } else null
         )
     }
+    if (showHeaderColor) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showHeaderColor = false },
+            title = { Text("Group header color") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Card color", 1 to "Default", 2 to "Custom color").forEach { (mode, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { headerMode = mode; Prefs.setHeaderColorMode(ctx, mode) }, verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.material3.RadioButton(selected = headerMode == mode, onClick = { headerMode = mode; Prefs.setHeaderColorMode(ctx, mode) })
+                            Text(label)
+                        }
+                    }
+                    if (headerMode == 2) ColorPicker(headerCustom) { headerCustom = it; Prefs.setHeaderColorCustom(ctx, it) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHeaderColor = false }) { Text("Done") } }
+        )
+    }
     senderList?.let { list ->
         ImportDialog(
             senders = list,
-            cards = cards,
+            cards = if (importDebitMode) emptyList() else cards,
+            debitCards = if (importDebitMode) debitCards else emptyList(),
+            debitMode = importDebitMode,
             onCancel = { vm.closeImport() },
-            onAddCard = { vm.closeImport(); editingCard = null; showCardDialog = true },
+            onAddCard = { vm.closeImport(); if (importDebitMode) { editingDebit = null; showDebitDialog = true } else { editingCard = null; showCardDialog = true } },
             onPickMessages = { vm.openPick(it) },
-            onConfirm = { mapping, days -> vm.applyMappingAndImport(mapping, days) }
+            onConfirm = { mapping, days -> if (importDebitMode) vm.applyMappingAndImportDebit(mapping, days) else vm.applyMappingAndImport(mapping, days) }
         )
     }
     pickData?.let { (sender, msgs) ->
         PickMessagesDialog(
             sender = sender,
             messages = msgs,
-            cards = cards,
+            cards = if (importDebitMode) emptyList() else cards,
+            debitCards = if (importDebitMode) debitCards else emptyList(),
+            debitMode = importDebitMode,
             onBack = { vm.closePick() },
-            onImport = { card, picked -> vm.importSelected(card, picked) }
+            onImport = { card, picked -> vm.importSelected(card, picked) },
+            onImportDebit = { card, picked -> vm.importSelectedDebit(card, picked) }
         )
     }
     pendingRestore?.let { uri ->
@@ -846,7 +896,8 @@ fun Totals(list: List<CardSummary>) {
 @Composable
 fun CreditTransactionsCard(
     s: CardSummary,
-    accent: Color,
+    accent: Color?,
+    onArchiveGroup: (List<Purchase>) -> Unit = {},
     today: LocalDate,
     purchases: List<Purchase>,
     onEditPurchase: (Purchase) -> Unit,
@@ -856,6 +907,7 @@ fun CreditTransactionsCard(
     onResetOwed: () -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}
 ) {
+    val acc = accent ?: MaterialTheme.colorScheme.primary
     M3Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             var txMenu by remember { mutableStateOf(false) }
@@ -892,12 +944,12 @@ fun CreditTransactionsCard(
             val blockHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Float>() }
             groups.forEach { g ->
                 val open = toggled[g.key] ?: (g.key == firstOpen)
-                Row(
-                    Modifier.fillMaxWidth().clickable { toggled[g.key] = !open }.padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(if (open) "\u25BE " else "\u25B8 ", color = accent)
-                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = accent)
+                SwipeActionBox(flagged = false,
+                    onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
+                    onTrash = null, onFlag = null,
+                    onClick = { toggled[g.key] = !open }) {
+                    Text(if (open) "\u25BE " else "\u25B8 ", color = acc)
+                    Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                 }
                 val dated = if (sortNewest) g.entries.reversed() else g.entries
                 val ord = dragOrder[g.key]
@@ -966,12 +1018,12 @@ fun CreditTransactionsCard(
                 if (paidOpen) paidOrdered.forEach { g ->
                     key("paidgroup", g.key) {
                         val gOpen = toggled["\$paid:" + g.key] ?: true
-                        Row(
-                            Modifier.fillMaxWidth().clickable { toggled["\$paid:" + g.key] = !gOpen }.padding(vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(if (gOpen) "\u25BE " else "\u25B8 ", color = accent)
-                            Text(g.title, style = MaterialTheme.typography.titleSmall, color = accent)
+                        SwipeActionBox(flagged = false,
+                            onArchive = { onArchiveGroup(g.entries.map { it.p }.distinct()) },
+                            onTrash = null, onFlag = null,
+                            onClick = { toggled["\$paid:" + g.key] = !gOpen }) {
+                            Text(if (gOpen) "\u25BE " else "\u25B8 ", color = acc)
+                            Text(g.title, style = MaterialTheme.typography.titleSmall, color = acc)
                         }
                         if (gOpen) {
                             val dated = if (sortNewest) g.entries.reversed() else g.entries

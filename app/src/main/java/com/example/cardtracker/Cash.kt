@@ -22,6 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,7 +68,8 @@ fun CashPage(
     onAddExpense: () -> Unit, onDeposit: () -> Unit,
     onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
-    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> }
+    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
+    headerMode: Int = 0, headerCustom: Int = 0, onGroupArchived: (List<TxLine>) -> Unit = {}
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
     var edit by remember { mutableStateOf(false) }
@@ -102,7 +104,7 @@ fun CashPage(
                         onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                 }
                 if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MonthGrouped(all, sortNewest, onRank, accent = C_CASH)
+                MonthGrouped(all, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> C_CASH }, onGroupArchived = onGroupArchived)
             }
         }
         Spacer(Modifier.height(80.dp))

@@ -66,12 +66,29 @@ fun CardPicker(cards: List<Card>, selectedId: Int?, noneLabel: String, onSelect:
     }
 }
 
+@Composable
+fun DebitPicker(cards: List<DebitCard>, selectedId: Int?, noneLabel: String, onSelect: (Int?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val chosen = cards.firstOrNull { it.id == selectedId }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text(chosen?.let { it.name + (it.last4?.let { l -> " $l" } ?: "") } ?: noneLabel) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(noneLabel) }, onClick = { onSelect(null); open = false })
+            cards.forEach { c ->
+                DropdownMenuItem(text = { Text(c.name + (c.last4?.let { " $it" } ?: "")) }, onClick = { onSelect(c.id); open = false })
+            }
+        }
+    }
+}
+
 /** Full-screen screen: choose which card each sender belongs to, or open a sender to pick single messages. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun ImportDialog(
     senders: List<SenderInfo>,
     cards: List<Card>,
+    debitCards: List<DebitCard> = emptyList(),
+    debitMode: Boolean = false,
     onCancel: () -> Unit,
     onAddCard: () -> Unit,
     onPickMessages: (String) -> Unit,
@@ -79,7 +96,7 @@ fun ImportDialog(
 ) {
     val mapping = remember {
         mutableStateMapOf<String, Int?>().apply {
-            senders.forEach { s -> put(s.address, SmsImporter.matchCards(cards, s.address).firstOrNull()?.id) }
+            senders.forEach { s -> put(s.address, (if (debitMode) SmsImporter.matchDebit(debitCards, s.address).firstOrNull()?.id else SmsImporter.matchCards(cards, s.address).firstOrNull()?.id)) }
         }
     }
     var filter by remember { mutableStateOf("") }
@@ -98,19 +115,19 @@ fun ImportDialog(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Import SMS", style = MaterialTheme.typography.headlineSmall)
 
-                if (cards.isEmpty()) {
+                if (if (debitMode) debitCards.isEmpty() else cards.isEmpty()) {
                     M3Card(
                         Modifier.fillMaxWidth(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                     ) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("You have no cards yet", style = MaterialTheme.typography.titleMedium)
+                            Text(if (debitMode) "You have no debit cards yet" else "You have no cards yet", style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "Purchases are saved on a card, so add your cards first (for example QNB and valU). " +
                                     "Then come back here and choose which sender, like QNB or valU, belongs to which card.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                            Button(onClick = onAddCard) { Text("Add card") }
+                            Button(onClick = onAddCard) { Text(if (debitMode) "Add debit card" else "Add card") }
                         }
                     }
                 } else {
@@ -139,7 +156,8 @@ fun ImportDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                CardPicker(cards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }
+                                if (debitMode) DebitPicker(debitCards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }
+                                else CardPicker(cards, mapping[s.address], "Ignore this sender") { mapping[s.address] = it }
                                 TextButton(onClick = { onPickMessages(s.address) }) { Text("Pick messages") }
                             }
                             HorizontalDivider(Modifier.padding(top = 6.dp))
@@ -184,7 +202,7 @@ fun ImportDialog(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onCancel) { Text("Cancel") }
-                    Button(onClick = { days?.let { onConfirm(mapping.toMap(), it) } }, enabled = cards.isNotEmpty() && days != null) {
+                    Button(onClick = { days?.let { onConfirm(mapping.toMap(), it) } }, enabled = (if (debitMode) debitCards.isNotEmpty() else cards.isNotEmpty()) && days != null) {
                         Text("Save & import")
                     }
                 }
@@ -200,15 +218,19 @@ fun PickMessagesDialog(
     sender: String,
     messages: List<SmsMsg>,
     cards: List<Card>,
+    debitCards: List<DebitCard> = emptyList(),
+    debitMode: Boolean = false,
     onBack: () -> Unit,
-    onImport: (Card, List<SmsMsg>) -> Unit
+    onImport: (Card, List<SmsMsg>) -> Unit,
+    onImportDebit: ((DebitCard, List<SmsMsg>) -> Unit)? = null
 ) {
     val selected = remember { mutableStateMapOf<Long, Boolean>() }
-    var cardId by remember { mutableStateOf(SmsImporter.matchCards(cards, sender).firstOrNull()?.id) }
+    var cardId by remember { mutableStateOf(if (debitMode) SmsImporter.matchDebit(debitCards, sender).firstOrNull()?.id else SmsImporter.matchCards(cards, sender).firstOrNull()?.id) }
     var query by remember { mutableStateOf("") }
     val shown = messages.filter { query.isBlank() || it.body.contains(query, ignoreCase = true) }
     val picked = messages.filter { selected[it.id] == true }
     val card = cards.firstOrNull { it.id == cardId }
+    val dCard = debitCards.firstOrNull { it.id == cardId }
 
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -217,7 +239,8 @@ fun PickMessagesDialog(
                 Text("Tick the messages to import (last 90 days).", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
                     Text("Add to card:", Modifier.padding(top = 12.dp, end = 4.dp))
-                    CardPicker(cards, cardId, "Choose a card") { cardId = it }
+                    if (debitMode) DebitPicker(debitCards, cardId, "Choose a card") { cardId = it }
+                    else CardPicker(cards, cardId, "Choose a card") { cardId = it }
                     TextButton(onClick = { shown.forEach { selected[it.id] = true } }) { Text("Select all") }
                     TextButton(onClick = { selected.clear() }) { Text("Clear") }
                 }
@@ -249,8 +272,8 @@ fun PickMessagesDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onBack) { Text("Back") }
                     Button(
-                        onClick = { card?.let { onImport(it, picked) } },
-                        enabled = card != null && picked.isNotEmpty()
+                        onClick = { if (debitMode) dCard?.let { onImportDebit?.invoke(it, picked) } else card?.let { onImport(it, picked) } },
+                        enabled = (card != null || dCard != null) && picked.isNotEmpty()
                     ) { Text("Import ${picked.size} selected") }
                 }
             }

@@ -29,6 +29,10 @@ object Prefs {
     fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
     fun budget(c: Context): Double = p(c).getFloat("budget", 0f).toDouble()
     fun setBudget(c: Context, v: Double) = p(c).edit().putFloat("budget", v.toFloat()).apply()
+    fun headerColorMode(c: Context): Int = p(c).getInt("headerColorMode", 0)   // 0 = card color, 1 = app default, 2 = custom
+    fun setHeaderColorMode(c: Context, v: Int) = p(c).edit().putInt("headerColorMode", v).apply()
+    fun headerColorCustom(c: Context): Int = p(c).getInt("headerColorCustom", 0xFF5B6CFF.toInt())
+    fun setHeaderColorCustom(c: Context, v: Int) = p(c).edit().putInt("headerColorCustom", v).apply()
     fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)
     fun setReminders(c: Context, v: Boolean) = p(c).edit().putBoolean("reminders", v).apply()
     fun shopGroups(c: Context): Map<String, String> {

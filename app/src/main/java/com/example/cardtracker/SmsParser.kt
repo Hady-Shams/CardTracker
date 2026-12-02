@@ -343,6 +343,25 @@ object SmsImporter {
         return st
     }
 
+    /** Manual debit path: the user picked the messages and the debit card. */
+    suspend fun importMessagesDebit(ctx: Context, card: DebitCard, msgs: List<SmsMsg>): ImportStats {
+        val db = AppDatabase.get(ctx)
+        var st = ImportStats()
+        var lastBal: Double? = null
+        for (m in msgs) {
+            val l4 = SmsParser.last4Of(m.body)
+            if (l4 != null && card.last4 != null && l4 != card.last4) {
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Other card ending $l4"))
+                continue
+            }
+            val r = toDebitCard(ctx, db, card, m.address, m.body, m.date)
+            if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT || r == Result.DUPLICATE) SmsParser.balanceOf(m.body)?.let { lastBal = it }
+            st = st.with(r, m.body)
+        }
+        lastBal?.let { syncBalance(db, card.id, it) }
+        return st
+    }
+
     /** Import for one debit card: messages from its sender whose last 4 digits match (or have none). */
     suspend fun importDebitCard(ctx: Context, card: DebitCard, days: Int): ImportStats {
         val db = AppDatabase.get(ctx)
