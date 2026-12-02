@@ -248,8 +248,8 @@ fun SwipeActionBox(flagged: Boolean, dim: Boolean = false, onArchive: (() -> Uni
         }
         Row(
             Modifier.fillMaxWidth()
-                .then(if (header) Modifier.heightIn(min = 48.dp).background(hdrBg) else Modifier)
                 .offset { IntOffset(off.toInt(), 0) }
+                .then(if (header) Modifier.heightIn(min = 48.dp).background(hdrBg) else Modifier)
                 .pointerInput(flagged, dim, onArchive != null, onTrash != null, onFlag != null) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
