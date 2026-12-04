@@ -57,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.composed
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -415,15 +416,16 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
     LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
     val scope = rememberCoroutineScope()
     var reordering by remember { mutableStateOf(false) }
+    var dragX by remember { mutableStateOf(0f) }
     var busy by remember { mutableStateOf(false) }
     val ids = list.map { it.card.id }
     LaunchedEffect(ids) { busy = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
-            .longPressReorder({ reordering = it }) { dir ->
+        Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
+            .longPressReorder({ reordering = it }, onDrag = { dragX = it }, onMove = { dir ->
                 val idx = pager.currentPage
                 if (!busy && idx + dir in list.indices) { busy = true; onMove(list[idx].card.id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
-            }) {
+            })) {
         HorizontalPager(pager, pageSpacing = 12.dp) { i ->
             val s = list[i]
             val limit = s.card.creditLimit
@@ -467,6 +469,7 @@ fun DebitPage(
         LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
         val scope = rememberCoroutineScope()
         var reordering by remember { mutableStateOf(false) }
+        var dragX by remember { mutableStateOf(0f) }
         var busy by remember { mutableStateOf(false) }
         val ids = cards.map { it.id }
         LaunchedEffect(ids) { busy = false }
@@ -474,11 +477,11 @@ fun DebitPage(
             Text("No debit cards yet. Add your debit cards with their balance. Set the SMS sender and last 4 digits so bank messages go to the right card.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Box(Modifier.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
-                .longPressReorder({ reordering = it }) { dir ->
+            Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
+                .longPressReorder({ reordering = it }, onDrag = { dragX = it }, onMove = { dir ->
                     val idx = pager.currentPage
                     if (!busy && idx + dir in cards.indices) { busy = true; onMove(cards[idx].id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
-                }) {
+                })) {
             HorizontalPager(pager, pageSpacing = 12.dp) { i ->
                 val c = cards[i]
                 WalletCardVisual(
@@ -809,31 +812,46 @@ fun HeaderColorMenu(onHeaderColor: () -> Unit) {
 }
 
 
-/** Long-press the card for a moment, then drag left/right: calls onMove(-1 or +1) each time the finger passes half a card width. */
-fun Modifier.longPressReorder(onActive: (Boolean) -> Unit, onMove: (Int) -> Unit): Modifier = this.pointerInput(Unit) {
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-        val slop = viewConfiguration.touchSlop
-        val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-            while (true) {
-                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                val c = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
-                if (c.changedToUp() || (c.position - down.position).getDistance() > slop) return@withTimeoutOrNull false
+/** Long-press the card for a moment, then drag left/right: the card follows the finger (onDrag gets the pixel offset)
+ *  and onMove(-1 or +1) fires each time the finger passes about a fifth of the card width. */
+fun Modifier.longPressReorder(onActive: (Boolean) -> Unit, onMove: (Int) -> Unit, onDrag: (Float) -> Unit = {}): Modifier = composed {
+    val curActive by rememberUpdatedState(onActive)
+    val curMove by rememberUpdatedState(onMove)
+    val curDrag by rememberUpdatedState(onDrag)
+    this.pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+            val slop = viewConfiguration.touchSlop
+            val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                    if (c.changedToUp() || (c.position - down.position).getDistance() > slop) return@withTimeoutOrNull false
+                }
+                @Suppress("UNREACHABLE_CODE") true
             }
-            @Suppress("UNREACHABLE_CODE") true
+            if (res != null) return@awaitEachGesture
+            curActive(true)
+            var acc = 0f
+            var lastX = down.position.x
+            val step = size.width * 0.18f
+            try {
+                while (true) {
+                    val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    val x = c.position.x
+                    val dx = x - lastX
+                    lastX = x
+                    c.consume()
+                    if (c.changedToUp() || !c.pressed) break
+                    acc += dx
+                    if (kotlin.math.abs(acc) > step) {
+                        curMove(if (acc > 0) 1 else -1)
+                        acc = 0f
+                    }
+                    curDrag(acc)
+                }
+            } finally { curDrag(0f); curActive(false) }
         }
-        if (res != null) return@awaitEachGesture
-        onActive(true)
-        var acc = 0f
-        try {
-            while (true) {
-                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
-                c.consume()
-                if (c.changedToUp() || !c.pressed) break
-                acc += c.positionChange().x
-                if (kotlin.math.abs(acc) > size.width * 0.45f) { onMove(if (acc > 0) 1 else -1); acc = 0f }
-            }
-        } finally { onActive(false) }
     }
 }

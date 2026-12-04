@@ -399,9 +399,12 @@ fun SettingsDialog(
         if (ok) { Prefs.setReminders(ctx, true); reminders = true; Reminders.schedule(ctx) }
         else toast("Notifications are not allowed, reminders stay off")
     }
-    FullScreen("Settings", onClose) {
+    var showRules by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = showRules) { showRules = false }
+    if (showRules) FullScreen("App Rules", { showRules = false }) { AppRulesPage(toast) }
+    else FullScreen("Settings", onClose) {
         AppearanceAndCategories(onThemeChanged)
-        AppRulesSection(toast)
+        AppRulesRow { showRules = true }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Payment reminders", style = MaterialTheme.typography.titleMedium)

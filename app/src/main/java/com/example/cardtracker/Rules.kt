@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -34,7 +36,46 @@ enum class RuleKind(val label: String) {
     EXPENSE("Purchase / expense"),
     DEPOSIT("Deposit / money in (debit card)"),
     REFUND("Refund (not imported)"),
-    IGNORE("Ignore (OTP, promo, other)")
+    IGNORE("Ignore (OTP, promo, other)"),
+    FEE("Fee / bank charge (expense)"),
+    TRANSFER("Transfer between my cards (not an expense)"),
+    CASH_DEPOSIT("Cash deposit (cash goes into the debit card)"),
+    CARD_PAYMENT("Credit card payment (from debit, not an expense)"),
+    REVERSAL("Reversal / cancelled transaction (skipped)")
+}
+
+/** What a taught meaning does to a message. Kept free of the database so it can be unit tested. */
+sealed class RulePlan {
+    object Skip : RulePlan()
+    data class Fee(val amount: Double, val merchant: String) : RulePlan()
+    data class Move(val amount: Double, val fromRef: String, val toRef: String, val note: String) : RulePlan()
+}
+
+object RulePlans {
+    const val FEE_NAME = "Bank fee"
+    /** Meanings that always belong to a debit card. */
+    val DEBIT_ONLY = setOf(RuleKind.ATM, RuleKind.DEPOSIT, RuleKind.TRANSFER, RuleKind.CASH_DEPOSIT, RuleKind.CARD_PAYMENT)
+
+    /** Money coming IN (otherwise it is money going OUT). */
+    fun isMoneyIn(body: String): Boolean {
+        val l = body.lowercase()
+        return SmsParser.parseDeposit(body) != null ||
+            listOf("credited", "received", "added to", "\u0627\u0633\u062a\u0644\u0645\u062a", "\u062a\u0645 \u0625\u0636\u0627\u0641\u0629", "\u062a\u0645 \u0627\u0636\u0627\u0641\u0629").any { l.contains(it) }
+    }
+
+    /** Null means: use the normal path (Purchase, ATM, Deposit, or no rule). cardRef is "D:<id>". */
+    fun planFor(rule: RuleKind?, body: String, cardRef: String): RulePlan? {
+        if (rule == null) return null
+        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return RulePlan.Skip
+        val amt = SmsParser.amountOf(body) ?: return null
+        return when (rule) {
+            RuleKind.FEE -> RulePlan.Fee(amt, FEE_NAME)
+            RuleKind.CASH_DEPOSIT -> RulePlan.Move(amt, "CASH", cardRef, "Cash deposit")
+            RuleKind.CARD_PAYMENT -> RulePlan.Move(amt, cardRef, "EXT", "Credit card payment")
+            RuleKind.TRANSFER -> if (isMoneyIn(body)) RulePlan.Move(amt, "EXT", cardRef, "Transfer in") else RulePlan.Move(amt, cardRef, "EXT", "Transfer out")
+            else -> null
+        }
+    }
 }
 
 data class SmsRule(val phrase: String, val kind: RuleKind)
@@ -70,15 +111,27 @@ object SmsRules {
     }
 }
 
-/** Settings > App Rules: teach the app what a message means, plus the collapsed Learned Merchants list. */
+/** The "App Rules" row in Settings; it opens its own page. */
 @Composable
-fun AppRulesSection(toast: (String) -> Unit) {
+fun AppRulesRow(onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onOpen() }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("App Rules", style = MaterialTheme.typography.titleMedium)
+            Text("Everything the app learned from you: taught messages and learned merchants.", style = MaterialTheme.typography.bodySmall)
+        }
+        Text("\u203A", style = MaterialTheme.typography.titleLarge)
+    }
+    HorizontalDivider()
+}
+
+/** The App Rules page: teach the app what a message means, plus the collapsed Learned Merchants list. */
+@Composable
+fun AppRulesPage(toast: (String) -> Unit) {
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf(SmsRules.load(ctx)) }
     var teaching by remember { mutableStateOf(false) }
     var merchOpen by remember { mutableStateOf(false) }
     var merchants by remember { mutableStateOf(Prefs.rules(ctx)) }
-    Text("App Rules", style = MaterialTheme.typography.titleMedium)
     Text("Explain a bank message to the app, for example \"this means ATM withdrawal\". It is used the next time messages are imported or arrive. Old entries are not changed.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { teaching = true }) { Text("Teach a message") }
     if (rules.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
@@ -123,7 +176,7 @@ private fun TeachDialog(onDismiss: () -> Unit, onSave: (SmsRule) -> Unit) {
         onDismissRequest = onDismiss,
         title = { Text("Teach a message") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp).let { it }) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Text("1. Paste the message, or pick it from your SMS. Then keep only the words that identify it (for example \"ATM\" or \"cash withdrawal\"). Every message containing these words gets the meaning below.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(phrase, { phrase = it }, label = { Text("Words to look for") }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5)
                 TextButton(onClick = {

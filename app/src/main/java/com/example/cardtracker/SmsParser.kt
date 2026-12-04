@@ -242,12 +242,27 @@ object SmsImporter {
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
+    /** A taught Transfer / Cash deposit / Card payment: money moves between accounts, it is never an expense. */
+    private suspend fun insertMove(db: AppDatabase, plan: RulePlan.Move, sender: String, body: String, millis: Long): Result {
+        val date = dateOf(millis)
+        val key = keyOf(sender, body, date)
+        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
+        val id = db.transferDao().insert(Transfer(fromRef = plan.fromRef, toRef = plan.toRef, amount = plan.amount, date = date, note = plan.note, smsKey = key, smsBody = body))
+        return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
+    }
+
     /** Message goes to this debit card: a purchase becomes a debit expense, money in becomes a deposit. */
     private suspend fun toDebitCard(ctx: Context, db: AppDatabase, card: DebitCard, sender: String, body: String, millis: Long): Result {
         val rule = SmsRules.match(ctx, body)
-        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND) return Result.IGNORED
+        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return Result.IGNORED
         val amt = SmsParser.amountOf(body)
         val l4 = SmsParser.last4Of(body)
+        when (val plan = RulePlans.planFor(rule, body, "D:" + card.id)) {
+            is RulePlan.Skip -> return Result.IGNORED
+            is RulePlan.Fee -> return insertDebitExpense(ctx, db, card.id, ParsedTx(plan.amount, plan.merchant, l4), sender, body, millis)
+            is RulePlan.Move -> return insertMove(db, plan, sender, body, millis)
+            null -> {}
+        }
         if (amt != null && rule == RuleKind.ATM) return insertAtmTransfer(db, card, ParsedTx(amt, SmsParser.parse(body)?.merchant, l4), sender, body, millis)
         if (amt != null && rule == RuleKind.DEPOSIT) return if (card.depositsAdd) insertDeposit(db, card, ParsedTx(amt, null, l4), sender, body, millis) else Result.IGNORED
         val parsed = SmsParser.parse(body) ?: if (amt != null && rule == RuleKind.EXPENSE) ParsedTx(amt, null, l4) else null
@@ -296,10 +311,11 @@ object SmsImporter {
         val debits = matchDebit(allDebits, sender)
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
         val rule = SmsRules.match(ctx, body)
-        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND) return Result.IGNORED
+        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return Result.IGNORED
         val l4 = SmsParser.last4Of(body)
-        val parsed = SmsParser.parse(body) ?: if (rule == RuleKind.EXPENSE) SmsParser.amountOf(body)?.let { ParsedTx(it, null, l4) } else null
-        val wordDebit = rule == RuleKind.ATM || rule == RuleKind.DEPOSIT || (parsed?.debit ?: SmsParser.isDebit(body))
+        val parsed = if (rule == RuleKind.FEE) SmsParser.amountOf(body)?.let { ParsedTx(it, RulePlans.FEE_NAME, l4, SmsParser.isDebit(body)) }
+            else SmsParser.parse(body) ?: if (rule == RuleKind.EXPENSE) SmsParser.amountOf(body)?.let { ParsedTx(it, null, l4) } else null
+        val wordDebit = rule in RulePlans.DEBIT_ONLY || (parsed?.debit ?: SmsParser.isDebit(body))
         // Digits win: a debit card that owns the last 4 takes the message even when its sender field is empty.
         val debitByL4 = debits.firstOrNull { l4 != null && it.last4 == l4 }
             ?: allDebits.firstOrNull { l4 != null && it.last4 == l4 }
