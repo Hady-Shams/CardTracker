@@ -124,44 +124,76 @@ fun AppRulesRow(onOpen: () -> Unit) {
     HorizontalDivider()
 }
 
-/** The App Rules page: teach the app what a message means, plus the collapsed Learned Merchants list. */
+/** One tappable row on the App Rules page. */
 @Composable
-fun AppRulesPage(toast: (String) -> Unit) {
+private fun RulesNavRow(title: String, sub: String, onOpen: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onOpen() }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(sub, style = MaterialTheme.typography.bodySmall)
+        }
+        Text("\u203A", style = MaterialTheme.typography.titleLarge)
+    }
+    HorizontalDivider()
+}
+
+/** The App Rules page: two rows, each opens its own page. */
+@Composable
+fun AppRulesPage(onOpenLearner: () -> Unit, onOpenMerchants: () -> Unit) {
+    val ctx = LocalContext.current
+    val nRules = SmsRules.load(ctx).size
+    val nMerch = Prefs.rules(ctx).size
+    RulesNavRow("Message Learner", "Teach the app what bank messages mean ($nRules taught)", onOpenLearner)
+    RulesNavRow("Learned Merchants ($nMerch)", "Merchant = category the app remembered", onOpenMerchants)
+}
+
+/** Message Learner page: teach a message; taught messages are grouped under their meaning, each group collapsed. */
+@Composable
+fun MessageLearnerPage(toast: (String) -> Unit) {
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf(SmsRules.load(ctx)) }
     var teaching by remember { mutableStateOf(false) }
-    var merchOpen by remember { mutableStateOf(false) }
-    var merchants by remember { mutableStateOf(Prefs.rules(ctx)) }
+    var open by remember { mutableStateOf(setOf<RuleKind>()) }
     Text("Explain a bank message to the app, for example \"this means ATM withdrawal\". It is used the next time messages are imported or arrive. Old entries are not changed.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { teaching = true }) { Text("Teach a message") }
-    if (rules.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
-    rules.forEachIndexed { i, r ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("\"${r.phrase.take(80)}\"", style = MaterialTheme.typography.bodyMedium)
-                Text(r.kind.label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = { rules = rules.filterIndexed { j, _ -> j != i }; SmsRules.save(ctx, rules) }) { Text("Delete") }
+    RuleKind.values().forEach { k ->
+        val mine = rules.filter { it.kind == k }
+        val isOpen = k in open
+        Row(Modifier.fillMaxWidth().clickable { open = if (isOpen) open - k else open + k }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (isOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
+            Text(k.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            Text("${mine.size}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    }
-    Row(Modifier.fillMaxWidth().clickable { merchOpen = !merchOpen }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(if (merchOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
-        Text("Learned Merchants (${merchants.size})", style = MaterialTheme.typography.titleSmall)
-    }
-    if (merchOpen) {
-        Text("When you change an item's category, the app remembers merchant = category and uses it for new items.", style = MaterialTheme.typography.bodySmall)
-        if (merchants.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
-        merchants.entries.sortedBy { it.key }.forEach { (k, v) ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("$k  ->  $v", Modifier.weight(1f))
-                TextButton(onClick = { merchants = merchants - k; Prefs.setRules(ctx, merchants) }) { Text("Delete") }
+        if (isOpen) {
+            if (mine.isEmpty()) Text("No messages yet", style = MaterialTheme.typography.bodySmall)
+            mine.forEach { r ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("\"${r.phrase.take(80)}\"", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { rules = rules - r; SmsRules.save(ctx, rules) }) { Text("Delete") }
+                }
             }
         }
+        HorizontalDivider()
     }
-    HorizontalDivider()
     if (teaching) TeachDialog(onDismiss = { teaching = false }, onSave = { r ->
-        rules = rules + r; SmsRules.save(ctx, rules); teaching = false; toast("Rule saved")
+        rules = rules + r; SmsRules.save(ctx, rules); open = open + r.kind; teaching = false; toast("Rule saved")
     })
+}
+
+/** Learned Merchants page: merchant = category pairs the app remembered. */
+@Composable
+fun LearnedMerchantsPage() {
+    val ctx = LocalContext.current
+    var merchants by remember { mutableStateOf(Prefs.rules(ctx)) }
+    Text("When you change an item's category, the app remembers merchant = category and uses it for new items.", style = MaterialTheme.typography.bodySmall)
+    Text("${merchants.size} learned", style = MaterialTheme.typography.titleSmall)
+    if (merchants.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
+    merchants.entries.sortedBy { it.key }.forEach { (k, v) ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("$k  ->  $v", Modifier.weight(1f))
+            TextButton(onClick = { merchants = merchants - k; Prefs.setRules(ctx, merchants) }) { Text("Delete") }
+        }
+    }
 }
 
 @Composable

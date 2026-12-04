@@ -417,17 +417,35 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
     val scope = rememberCoroutineScope()
     var reordering by remember { mutableStateOf(false) }
     var dragX by remember { mutableStateOf(0f) }
-    var busy by remember { mutableStateOf(false) }
+    var order by remember { mutableStateOf<List<Int>?>(null) }
+    var dragId by remember { mutableStateOf<Int?>(null) }
+    var startIdx by remember { mutableStateOf(0) }
     val ids = list.map { it.card.id }
-    LaunchedEffect(ids) { busy = false }
+    LaunchedEffect(ids) { if (dragId == null) order = null }
+    LaunchedEffect(order, dragId) { if (dragId == null && order != null) { kotlinx.coroutines.delay(1500); order = null } }
+    val shown = order?.let { o -> o.mapNotNull { id -> list.firstOrNull { it.card.id == id } }.takeIf { it.size == list.size } } ?: list
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
-            .longPressReorder({ reordering = it }, onDrag = { dragX = it }, onMove = { dir ->
-                val idx = pager.currentPage
-                if (!busy && idx + dir in list.indices) { busy = true; onMove(list[idx].card.id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
+        Box(Modifier.longPressReorder(
+            onActive = { on ->
+                reordering = on
+                if (on) { startIdx = pager.currentPage.coerceIn(0, shown.size - 1); dragId = shown[startIdx].card.id; order = shown.map { it.card.id } }
+                else {
+                    val id = dragId; val o = order; dragId = null
+                    val delta = if (id != null && o != null) o.indexOf(id) - startIdx else 0
+                    if (id != null && delta != 0) onMove(id, delta) else order = null
+                }
+            },
+            onDrag = { dragX = it },
+            onMove = { dir ->
+                val o = order; val id = dragId
+                if (o != null && id != null) {
+                    val i = o.indexOf(id); val j = i + dir
+                    if (i >= 0 && j in o.indices) { order = o.toMutableList().apply { add(j, removeAt(i)) }; scope.launch { pager.scrollToPage(j) } }
+                }
             })) {
+        Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }) {
         HorizontalPager(pager, pageSpacing = 12.dp) { i ->
-            val s = list[i]
+            val s = shown[i]
             val limit = s.card.creditLimit
             val days = s.dueDate?.let { java.time.temporal.ChronoUnit.DAYS.between(today, it) }
             val dueText = when {
@@ -445,6 +463,7 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
                 modifier = Modifier.clickable { onEdit(s) }
             )
+        }
         }
         }
         PagerDots(list.size, pager.currentPage)
@@ -470,26 +489,45 @@ fun DebitPage(
         val scope = rememberCoroutineScope()
         var reordering by remember { mutableStateOf(false) }
         var dragX by remember { mutableStateOf(0f) }
-        var busy by remember { mutableStateOf(false) }
+        var order by remember { mutableStateOf<List<Int>?>(null) }
+        var dragId by remember { mutableStateOf<Int?>(null) }
+        var startIdx by remember { mutableStateOf(0) }
         val ids = cards.map { it.id }
-        LaunchedEffect(ids) { busy = false }
+        LaunchedEffect(ids) { if (dragId == null) order = null }
+        LaunchedEffect(order, dragId) { if (dragId == null && order != null) { kotlinx.coroutines.delay(1500); order = null } }
+        val shown = order?.let { o -> o.mapNotNull { id -> cards.firstOrNull { it.id == id } }.takeIf { it.size == cards.size } } ?: cards
         if (cards.isEmpty()) {
             Text("No debit cards yet. Add your debit cards with their balance. Set the SMS sender and last 4 digits so bank messages go to the right card.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
-                .longPressReorder({ reordering = it }, onDrag = { dragX = it }, onMove = { dir ->
-                    val idx = pager.currentPage
-                    if (!busy && idx + dir in cards.indices) { busy = true; onMove(cards[idx].id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
+            Box(Modifier.longPressReorder(
+                onActive = { on ->
+                    reordering = on
+                    if (on) { startIdx = pager.currentPage.coerceIn(0, shown.size - 1); dragId = shown[startIdx].id; order = shown.map { it.id } }
+                    else {
+                        val id = dragId; val o = order; dragId = null
+                        val delta = if (id != null && o != null) o.indexOf(id) - startIdx else 0
+                        if (id != null && delta != 0) onMove(id, delta) else order = null
+                    }
+                },
+                onDrag = { dragX = it },
+                onMove = { dir ->
+                    val o = order; val id = dragId
+                    if (o != null && id != null) {
+                        val i = o.indexOf(id); val j = i + dir
+                        if (i >= 0 && j in o.indices) { order = o.toMutableList().apply { add(j, removeAt(i)) }; scope.launch { pager.scrollToPage(j) } }
+                    }
                 })) {
+            Box(Modifier.offset { IntOffset(dragX.toInt(), 0) }.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }) {
             HorizontalPager(pager, pageSpacing = 12.dp) { i ->
-                val c = cards[i]
+                val c = shown[i]
                 WalletCardVisual(
                     title = c.name, last4 = c.last4, badge = null,
                     leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
                     ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
                     modifier = Modifier.clickable { onEdit(c) }
                 )
+            }
             }
             }
             PagerDots(cards.size, pager.currentPage)
