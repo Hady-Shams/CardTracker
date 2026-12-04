@@ -97,6 +97,13 @@ object SmsParser {
         return debit && !credit
     }
 
+    /** Amount in a message, even when it has no spending word (used by taught rules). */
+    fun amountOf(body: String): Double? {
+        val text = westernDigits(body.trim())
+        val t = amountRegexes.mapNotNull { it.find(text) }.minByOrNull { it.range.first }?.groupValues?.get(1) ?: return null
+        return t.replace(",", "").toDoubleOrNull()?.takeIf { it > 0 }
+    }
+
     fun parse(body: String): ParsedTx? {
         val text = westernDigits(body.trim())
         val lower = text.lowercase()
@@ -237,7 +244,13 @@ object SmsImporter {
 
     /** Message goes to this debit card: a purchase becomes a debit expense, money in becomes a deposit. */
     private suspend fun toDebitCard(ctx: Context, db: AppDatabase, card: DebitCard, sender: String, body: String, millis: Long): Result {
-        val parsed = SmsParser.parse(body)
+        val rule = SmsRules.match(ctx, body)
+        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND) return Result.IGNORED
+        val amt = SmsParser.amountOf(body)
+        val l4 = SmsParser.last4Of(body)
+        if (amt != null && rule == RuleKind.ATM) return insertAtmTransfer(db, card, ParsedTx(amt, SmsParser.parse(body)?.merchant, l4), sender, body, millis)
+        if (amt != null && rule == RuleKind.DEPOSIT) return if (card.depositsAdd) insertDeposit(db, card, ParsedTx(amt, null, l4), sender, body, millis) else Result.IGNORED
+        val parsed = SmsParser.parse(body) ?: if (amt != null && rule == RuleKind.EXPENSE) ParsedTx(amt, null, l4) else null
         val r = if (parsed != null && isAtm(body, parsed.merchant)) insertAtmTransfer(db, card, parsed, sender, body, millis)
         else if (parsed != null) insertDebitExpense(ctx, db, card.id, parsed, sender, body, millis) else {
             val dep = SmsParser.parseDeposit(body)
@@ -282,9 +295,11 @@ object SmsImporter {
         val allDebits = db.debitDao().all()
         val debits = matchDebit(allDebits, sender)
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
+        val rule = SmsRules.match(ctx, body)
+        if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND) return Result.IGNORED
         val l4 = SmsParser.last4Of(body)
-        val parsed = SmsParser.parse(body)
-        val wordDebit = parsed?.debit ?: SmsParser.isDebit(body)
+        val parsed = SmsParser.parse(body) ?: if (rule == RuleKind.EXPENSE) SmsParser.amountOf(body)?.let { ParsedTx(it, null, l4) } else null
+        val wordDebit = rule == RuleKind.ATM || rule == RuleKind.DEPOSIT || (parsed?.debit ?: SmsParser.isDebit(body))
         // Digits win: a debit card that owns the last 4 takes the message even when its sender field is empty.
         val debitByL4 = debits.firstOrNull { l4 != null && it.last4 == l4 }
             ?: allDebits.firstOrNull { l4 != null && it.last4 == l4 }
@@ -399,6 +414,10 @@ object SmsImporter {
         }
         return rows
     }
+
+    /** Latest messages from every sender, newest first (for picking a message to teach). */
+    fun recentMessages(ctx: Context, days: Int = 90): List<SmsMsg> =
+        readInbox(ctx, days).sortedByDescending { it.date }.take(300)
 
     /** Every message of one sender, newest first. */
     fun messagesOf(ctx: Context, address: String, days: Int): List<SmsMsg> =

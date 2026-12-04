@@ -8,6 +8,14 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -401,11 +409,21 @@ fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
 /** Swipeable credit card visuals. Tap opens the full edit screen; Mark paid sits on the card. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.LocalDate, onSelect: (Int) -> Unit, onEdit: (CardSummary) -> Unit, onPay: (CardSummary) -> Unit) {
+fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.LocalDate, onSelect: (Int) -> Unit, onEdit: (CardSummary) -> Unit, onPay: (CardSummary) -> Unit, onMove: (Int, Int) -> Unit = { _, _ -> }) {
     if (list.isEmpty()) return
     val pager = rememberPagerState(initialPage = selected.coerceIn(0, list.size - 1), pageCount = { list.size })
     LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
+    val scope = rememberCoroutineScope()
+    var reordering by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val ids = list.map { it.card.id }
+    LaunchedEffect(ids) { busy = false }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
+            .longPressReorder({ reordering = it }) { dir ->
+                val idx = pager.currentPage
+                if (!busy && idx + dir in list.indices) { busy = true; onMove(list[idx].card.id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
+            }) {
         HorizontalPager(pager, pageSpacing = 12.dp) { i ->
             val s = list[i]
             val limit = s.card.creditLimit
@@ -426,6 +444,7 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
                 modifier = Modifier.clickable { onEdit(s) }
             )
         }
+        }
         PagerDots(list.size, pager.currentPage)
     }
 }
@@ -441,15 +460,25 @@ fun DebitPage(
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {},
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
-    headerModeOf: (Int) -> Int = { 0 }, headerCustomOf: (Int) -> Int = { 0 }, onHeaderColor: (DebitCard) -> Unit = {}, onGroupArchived: (List<TxLine>) -> Unit = {}
+    headerModeOf: (Int) -> Int = { 0 }, headerCustomOf: (Int) -> Int = { 0 }, onHeaderColor: (DebitCard) -> Unit = {}, onMove: (Int, Int) -> Unit = { _, _ -> }, onGroupArchived: (List<TxLine>) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val pager = rememberPagerState(initialPage = selected.coerceIn(0, (cards.size - 1).coerceAtLeast(0)), pageCount = { cards.size })
         LaunchedEffect(pager.currentPage) { onSelect(pager.currentPage) }
+        val scope = rememberCoroutineScope()
+        var reordering by remember { mutableStateOf(false) }
+        var busy by remember { mutableStateOf(false) }
+        val ids = cards.map { it.id }
+        LaunchedEffect(ids) { busy = false }
         if (cards.isEmpty()) {
             Text("No debit cards yet. Add your debit cards with their balance. Set the SMS sender and last 4 digits so bank messages go to the right card.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
+            Box(Modifier.graphicsLayer { val sc = if (reordering) 1.04f else 1f; scaleX = sc; scaleY = sc }
+                .longPressReorder({ reordering = it }) { dir ->
+                    val idx = pager.currentPage
+                    if (!busy && idx + dir in cards.indices) { busy = true; onMove(cards[idx].id, dir); scope.launch { pager.scrollToPage(idx + dir) } }
+                }) {
             HorizontalPager(pager, pageSpacing = 12.dp) { i ->
                 val c = cards[i]
                 WalletCardVisual(
@@ -458,6 +487,7 @@ fun DebitPage(
                     ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
                     modifier = Modifier.clickable { onEdit(c) }
                 )
+            }
             }
             PagerDots(cards.size, pager.currentPage)
             val c = cards[pager.currentPage.coerceIn(0, cards.size - 1)]
@@ -775,5 +805,35 @@ fun HeaderColorMenu(onHeaderColor: () -> Unit) {
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             androidx.compose.material3.DropdownMenuItem(text = { Text("Group header color") }, onClick = { open = false; onHeaderColor() })
         }
+    }
+}
+
+
+/** Long-press the card for a moment, then drag left/right: calls onMove(-1 or +1) each time the finger passes half a card width. */
+fun Modifier.longPressReorder(onActive: (Boolean) -> Unit, onMove: (Int) -> Unit): Modifier = this.pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+        val slop = viewConfiguration.touchSlop
+        val res = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull false
+                if (c.changedToUp() || (c.position - down.position).getDistance() > slop) return@withTimeoutOrNull false
+            }
+            @Suppress("UNREACHABLE_CODE") true
+        }
+        if (res != null) return@awaitEachGesture
+        onActive(true)
+        var acc = 0f
+        try {
+            while (true) {
+                val ev = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                c.consume()
+                if (c.changedToUp() || !c.pressed) break
+                acc += c.positionChange().x
+                if (kotlin.math.abs(acc) > size.width * 0.45f) { onMove(if (acc > 0) 1 else -1); acc = 0f }
+            }
+        } finally { onActive(false) }
     }
 }

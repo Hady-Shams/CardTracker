@@ -507,7 +507,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
                     headerModeOf = { hdrModeOf("D:" + it) }, headerCustomOf = { hdrCustomOf("D:" + it) },
-                    onHeaderColor = { hdrTarget = "D:" + it.id }, onGroupArchived = groupArchiveUndo
+                    onHeaderColor = { hdrTarget = "D:" + it.id }, onMove = { id, d -> vm.moveDebitCard(id, d) }, onGroupArchived = groupArchiveUndo
                 )
             }
             if (cardsMode == 2) item(key = "cashpage") {
@@ -531,7 +531,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 }
             }
             if (cardsMode == 0) item(key = "carousel") {
-                CreditCarousel(summaries, creditSel, today, { creditSel = it },
+                CreditCarousel(summaries, creditSel, today, { creditSel = it }, onMove = { id, d -> vm.moveCard(id, d) },
+                    
                     onEdit = { s -> editingCard = s.card; showCardDialog = true },
                     onPay = { s ->
                         if (debitCards.isNotEmpty()) payTarget = s else {
@@ -692,7 +693,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null,
-            onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)
+            onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null,
+            lockFrom = t == null && preset != null)
         else CashMoveDialog(t, kind == 1, onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)

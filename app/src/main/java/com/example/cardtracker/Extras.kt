@@ -393,7 +393,6 @@ fun SettingsDialog(
     toast: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var budget by remember { mutableStateOf(Prefs.budget(ctx).let { if (it > 0) fmt2(it) else "" }) }
     var reminders by remember { mutableStateOf(Prefs.reminders(ctx)) }
     var lock by remember { mutableStateOf(Prefs.lock(ctx)) }
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -402,16 +401,7 @@ fun SettingsDialog(
     }
     FullScreen("Settings", onClose) {
         AppearanceAndCategories(onThemeChanged)
-        Text("Monthly spending budget", style = MaterialTheme.typography.titleMedium)
-        Text("Counts purchases made this month, after refunds. Leave empty to turn it off.", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(budget, { budget = it }, label = { Text("Budget") }, modifier = Modifier.weight(1f), singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-            Button(onClick = {
-                Prefs.setBudget(ctx, budget.toDoubleOrNull() ?: 0.0); onBudgetSaved(); toast("Budget saved")
-            }) { Text("Save") }
-        }
-        HorizontalDivider()
+        AppRulesSection(toast)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Payment reminders", style = MaterialTheme.typography.titleMedium)
@@ -436,10 +426,6 @@ fun SettingsDialog(
                 else { Prefs.setLock(ctx, on); lock = on; onLockChanged(on) }
             })
         }
-        HorizontalDivider()
-        Text("Card imports", style = MaterialTheme.typography.titleMedium)
-        Text("If debit SMS ever landed on a credit card, this moves those purchases to the Trash and imports the messages onto the right debit card. Anything wrong can be restored from the Trash.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onRepairImport) { Text("Repair card imports") }
         HorizontalDivider()
         Text("Backup", style = MaterialTheme.typography.titleMedium)
         Text("Saves all cards and purchases to a file you choose (Drive, Downloads...). Restore replaces everything in the app with the file.", style = MaterialTheme.typography.bodySmall)

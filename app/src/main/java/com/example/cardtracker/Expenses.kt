@@ -528,40 +528,12 @@ fun OwedDialog(card: Card, current: Double, default: Double, overridden: Boolean
 fun AppearanceAndCategories(onThemeChanged: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var dark by remember { mutableStateOf(Prefs.dark(ctx)) }
-    var cats by remember { mutableStateOf(Prefs.categories(ctx)) }
-    var rules by remember { mutableStateOf(Prefs.rules(ctx)) }
-    var newCat by remember { mutableStateOf("") }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Dark mode", style = MaterialTheme.typography.titleMedium)
             Text("On by default. Turn off for the light theme.", style = MaterialTheme.typography.bodySmall)
         }
         Switch(dark, { dark = it; Prefs.setDark(ctx, it); onThemeChanged(it) })
-    }
-    HorizontalDivider()
-    Text("Categories", style = MaterialTheme.typography.titleMedium)
-    cats.forEach { c ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(c)
-            if (c != "Other") TextButton(onClick = { cats = cats - c; Prefs.setCategories(ctx, cats) }) { Text("Remove") }
-        }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedTextField(newCat, { newCat = it }, label = { Text("New category") }, modifier = Modifier.weight(1f), singleLine = true)
-        Button(enabled = newCat.isNotBlank() && newCat.trim() !in cats, onClick = {
-            cats = (cats.filter { it != "Other" } + newCat.trim() + "Other").distinct(); Prefs.setCategories(ctx, cats); newCat = ""
-        }) { Text("Add") }
-    }
-    OutlinedButton(onClick = { cats = Prefs.defaultCategories; Prefs.setCategories(ctx, cats) }) { Text("Reset to default list") }
-    HorizontalDivider()
-    Text("Learned merchant rules", style = MaterialTheme.typography.titleMedium)
-    Text("When you change an item's category, the app remembers merchant = category and uses it for new items.", style = MaterialTheme.typography.bodySmall)
-    if (rules.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
-    rules.entries.sortedBy { it.key }.forEach { (k, v) ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("$k  ->  $v", Modifier.weight(1f))
-            TextButton(onClick = { rules = rules - k; Prefs.setRules(ctx, rules) }) { Text("Delete") }
-        }
     }
     HorizontalDivider()
 }

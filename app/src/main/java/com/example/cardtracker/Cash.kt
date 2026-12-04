@@ -148,7 +148,7 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
 @Composable
 fun TransferDialog(
     initial: Transfer?, presetFrom: String?, credits: List<Card>, debits: List<DebitCard>,
-    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null
+    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null, lockFrom: Boolean = false
 ) {
     val fawry = debits.firstOrNull { it.last4 == "0297" } ?: debits.firstOrNull { it.name.contains("fawry", true) } ?: debits.firstOrNull()
     val fromOptions = credits.map { "C:" + it.id } + debits.map { "D:" + it.id } + listOf("CASH")
@@ -177,10 +177,21 @@ fun TransferDialog(
         title = { Text(if (initial == null) "Transfer" else "Edit transfer") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("From", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Chips(fromOptions, from) { from = it; if (it == to || (it.startsWith("C:") && !to.startsWith("D:"))) to = defaultTo(it); feeEdited = false; pct = if (it.startsWith("C:")) "1" else "0" }
-                Text("To", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Chips(toOptionsFor(from), to) { to = it }
+                if (lockFrom) Text("From: " + refLabel(from, credits, debits), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                else Text("From", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!lockFrom) Chips(fromOptions, from) { from = it; if (it == to || (it.startsWith("C:") && !to.startsWith("D:"))) to = defaultTo(it); feeEdited = false; pct = if (it.startsWith("C:")) "1" else "0" }
+                if (lockFrom && !fromCredit) {
+                    val others = toOptionsFor(from).filter { it.startsWith("D:") }
+                    if (others.isNotEmpty()) {
+                        Text("To another debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Chips(others, to) { to = it }
+                    }
+                    Text("To cash", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Chips(listOf("CASH"), to) { to = it }
+                } else {
+                    Text(if (lockFrom) "To a debit card" else "To", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Chips(toOptionsFor(from), to) { to = it }
+                }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
                 if (fromCredit) {
                     Field("Fee % (editable)", pct, KeyboardType.Decimal) { pct = it; feeEdited = false }

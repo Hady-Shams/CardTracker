@@ -224,6 +224,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** One-shot message shown as a snackbar. */
     val message = MutableStateFlow<String?>(null)
 
+    /** Moves a credit card one place left (-1) or right (+1) and saves the new order. */
+    fun moveCard(id: Int, dir: Int) = viewModelScope.launch {
+        val l = db.cardDao().all().toMutableList()
+        val i = l.indexOfFirst { it.id == id }; val j = i + dir
+        if (i < 0 || j !in l.indices) return@launch
+        l.add(j, l.removeAt(i))
+        l.forEachIndexed { k, c -> if (c.sortOrder != k) db.cardDao().update(c.copy(sortOrder = k)) }
+    }
+
+    fun moveDebitCard(id: Int, dir: Int) = viewModelScope.launch {
+        val l = db.debitDao().all().toMutableList()
+        val i = l.indexOfFirst { it.id == id }; val j = i + dir
+        if (i < 0 || j !in l.indices) return@launch
+        l.add(j, l.removeAt(i))
+        l.forEachIndexed { k, c -> if (c.sortOrder != k) db.debitDao().update(c.copy(sortOrder = k)) }
+    }
+
     fun saveCard(card: Card) = viewModelScope.launch {
         if (card.id == 0) {
             val next = (db.cardDao().all().maxOfOrNull { it.sortOrder } ?: -1) + 1
