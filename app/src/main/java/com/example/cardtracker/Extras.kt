@@ -387,6 +387,7 @@ fun SettingsDialog(
     onBudgetSaved: () -> Unit,
     onExport: () -> Unit,
     onRestorePicked: () -> Unit,
+    onExportCsv: () -> Unit = {},
     onLockChanged: (Boolean) -> Unit,
     onThemeChanged: (Boolean) -> Unit = {},
     onRepairImport: () -> Unit = {},
@@ -443,6 +444,8 @@ fun SettingsDialog(
             Button(onClick = onExport) { Text("Export backup") }
             OutlinedButton(onClick = onRestorePicked) { Text("Restore from file") }
         }
+        Text("Spreadsheet: a CSV sheet of all purchases and expenses (date, type, merchant, category, amount, card) that opens in Excel / Google Sheets.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onExportCsv) { Text("Export sheet (CSV)") }
         HorizontalDivider()
         Text("Home screen widget: long-press the home screen > Widgets > Card Tracker.", style = MaterialTheme.typography.bodySmall)
     }

@@ -118,6 +118,15 @@ object Prefs {
     }
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
+    fun hideAmounts(c: Context): Boolean = p(c).getBoolean("hideAmounts", false)
+    fun setHideAmounts(c: Context, v: Boolean) = p(c).edit().putBoolean("hideAmounts", v).apply()
+    /** Recurring suggestions the user dismissed (lowercase merchant keys). */
+    fun dismissedRecurring(c: Context): Set<String> {
+        val j = p(c).getString("dismissedRecurring", null) ?: return emptySet()
+        return try { val a = org.json.JSONArray(j); (0 until a.length()).map { a.getString(it) }.toSet() } catch (_: Exception) { emptySet() }
+    }
+    fun setDismissedRecurring(c: Context, s: Set<String>) =
+        p(c).edit().putString("dismissedRecurring", org.json.JSONArray(s.toList()).toString()).apply()
 }
 
 object Reminders {
@@ -233,23 +242,37 @@ class DueWidget : AppWidgetProvider() {
             val today = LocalDate.now()
             val next = cards.map { Calculator.summarize(it, purchases, today) }
                 .filter { it.dueDate != null }.minByOrNull { it.dueDate!! }
+            // Safe to spend this month (same logic as the in-app card).
+            val safeText = try {
+                val expenses = runBlocking { db.expenseDao().all() }.filter { it.deletedAt == null }
+                val recurring = runBlocking { db.recurringDao().all() }
+                val income = runBlocking { db.incomeDao().all() }
+                val sr = SafeToSpend.compute(cards, purchases, expenses, recurring, income, today)
+                if (sr.income > 0) "Safe to spend: " + money(sr.safe).substringBefore('.') else ""
+            } catch (_: Exception) { "" }
             val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val addExpense = PendingIntent.getActivity(
+                c, 99, Intent(c, MainActivity::class.java).putExtra("openAddExpense", true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             for (id in ids) {
                 val v = RemoteViews(c.packageName, R.layout.widget_due)
                 if (next == null) {
-                    v.setTextViewText(R.id.w_title, "Card Tracker")
+                    v.setTextViewText(R.id.w_title, "Expenses Tracker")
                     v.setTextViewText(R.id.w_amount, "Nothing due")
-                    v.setTextViewText(R.id.w_sub, "")
+                    v.setTextViewText(R.id.w_sub, safeText)
                 } else {
                     val days = ChronoUnit.DAYS.between(today, next.dueDate)
                     v.setTextViewText(R.id.w_title, "Next payment: " + next.card.label)
                     v.setTextViewText(R.id.w_amount, money(next.dueAmount))
                     v.setTextViewText(
                         R.id.w_sub,
-                        "by ${next.dueDate}  (" + (if (days < 0) "overdue ${-days}d" else if (days == 0L) "today" else "$days days") + ")"
+                        "by ${next.dueDate}  (" + (if (days < 0) "overdue ${-days}d" else if (days == 0L) "today" else "$days days") + ")" +
+                            if (safeText.isNotEmpty()) "\n$safeText" else ""
                     )
                 }
                 v.setOnClickPendingIntent(R.id.w_root, open)
+                v.setOnClickPendingIntent(R.id.w_add, addExpense)
                 m.updateAppWidget(id, v)
             }
         }

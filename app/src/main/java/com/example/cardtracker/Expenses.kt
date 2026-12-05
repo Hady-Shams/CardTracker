@@ -116,7 +116,8 @@ fun ExpensesPage(
     onSaveIncome: (Income) -> Unit = {},
     onDeleteIncome: (Income) -> Unit = {},
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
-    onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> }
+    onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
+    onExportCsv: (YearMonth) -> Unit = {}
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var ym by remember { mutableStateOf(YearMonth.now()) }
@@ -143,6 +144,7 @@ fun ExpensesPage(
         Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
     } + me.map { e -> Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e) })
         .sortedByDescending { it.date }
+    val monthAmounts = all.map { it.amount }
     val searching = query.isNotBlank()
     val q = query.trim().lowercase()
     val pool = if (!searching) all else (
@@ -192,12 +194,13 @@ fun ExpensesPage(
             }
             OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f)) { Text("Trash" + if (trashCount > 0) " ($trashCount)" else "") }
         }
+        OutlinedButton(onClick = { onExportCsv(ym) }, modifier = Modifier.fillMaxWidth()) { Text("Export this month (CSV sheet)") }
         // total tile
         Column(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)).padding(20.dp)
         ) {
             Text("Total spent", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
-            Text("EGP ${money(total)}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("EGP ${amt(total)}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Credit + Debit + Cash", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
         }
         // split tiles (tap to filter the list below)
@@ -209,7 +212,7 @@ fun ExpensesPage(
                         .clickable { filter = if (on) "ALL" else key }.padding(14.dp)
                 ) {
                     Text(t.first, color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(money(t.second).substringBefore('.'), color = Color(0xFF1B1B1B), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(amtShort(t.second), color = Color(0xFF1B1B1B), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("${pct(t.second)}% of total", color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -252,7 +255,7 @@ fun ExpensesPage(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Credit cards", fontWeight = FontWeight.Bold)
-                    Text("Owed ${money(summaries.sumOf { it.remaining }).substringBefore('.')}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Owed ${amtShort(summaries.sumOf { it.remaining })}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("See cards  >", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -369,7 +372,7 @@ fun ExpensesPage(
                     val open = date !in collapsed
                     Row(Modifier.fillMaxWidth().clickable { collapsed = if (open) collapsed + date else collapsed - date }, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text((if (open) "\u25BE  " else "\u25B8  ") + label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-                        Text(money(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(amt(txs.sumOf { it.amount }) + if (!open) "  (${txs.size})" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (open) txs.forEach { tx ->
                         key(txKey(tx)) {
@@ -417,7 +420,12 @@ fun ExpensesPage(
                                     )
                                 }
                                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                                Text(money(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                if (Analytics.isUnusual(tx.amount, monthAmounts)) {
+                                    Text("Unusual", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color(0xFF3A2800),
+                                        modifier = Modifier.background(Color(0xFFFFB020), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 3.dp))
+                                    androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
+                                }
+                                Text(amt(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
                         }
@@ -443,6 +451,10 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
     var debitCardId by remember { mutableStateOf(initial?.debitCardId ?: presetDebitId) }
     var photo by remember { mutableStateOf(initial?.photo) }
     var error by remember { mutableStateOf(false) }
+    var currency by remember { mutableStateOf("EGP") }
+    var rate by remember { mutableStateOf("1") }
+    var scanMsg by remember { mutableStateOf<String?>(null) }
+    val dlgCtx = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "New expense" else "Edit expense") },
@@ -450,6 +462,14 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Field("Merchant name", merchant) { merchant = it }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                if (initial == null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(currency, { currency = it.uppercase().take(4) }, label = { Text("Currency") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(rate, { rate = it }, label = { Text("Rate to EGP") }, modifier = Modifier.weight(1f), singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    }
+                    if (currency.trim().uppercase() != "EGP") Text("Saved in EGP: amount x rate. The original stays in the note.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(type == "CASH", { type = "CASH" }, { Text("Cash") })
                     FilterChip(type == "DEBIT", { type = "DEBIT" }, { Text("Debit") })
@@ -465,6 +485,21 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                 CategoryPicker(cat) { cat = it }
                 Field("Notes (optional)", note) { note = it }
                 PhotoField(photo) { photo = it }
+                if (initial == null) {
+                    OutlinedButton(onClick = {
+                        val ph = photo
+                        if (ph == null) scanMsg = "Add a receipt photo first, then scan it"
+                        else {
+                            scanMsg = "Reading the receipt..."
+                            ReceiptOcr.scanStoredPhoto(dlgCtx, ph) { a, m ->
+                                if (a != null) amount = fmt2(a)
+                                if (m != null && merchant.isBlank()) merchant = m
+                                scanMsg = if (a == null && m == null) "Could not read the receipt - type the details" else "Filled from the receipt - please check"
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Scan receipt (auto-fill from photo)") }
+                    scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mark this expense (red)")
                     Switch(flagged, { flagged = it })
@@ -490,7 +525,11 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                 val a = amount.toDoubleOrNull()
                 val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
                 if (a == null || a <= 0 || d == null) error = true
-                else onSave(Expense(id = initial?.id ?: 0, amount = a, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = note.trim(), smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null, photo = photo))
+                else {
+                    val (egpAmt, suffix) = if (initial == null) Analytics.toEgp(a, currency, rate.toDoubleOrNull() ?: 1.0) else a to null
+                    val finalNote = if (suffix != null) (note.trim() + " " + suffix).trim() else note.trim()
+                    onSave(Expense(id = initial?.id ?: 0, amount = egpAmt, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = finalNote, smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null, photo = photo))
+                }
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

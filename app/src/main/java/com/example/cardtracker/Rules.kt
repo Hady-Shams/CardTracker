@@ -20,7 +20,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,9 +156,17 @@ fun MessageLearnerPage(toast: (String) -> Unit) {
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf(SmsRules.load(ctx)) }
     var teaching by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<SmsRule?>(null) }
+    var lastDeleted by remember { mutableStateOf<SmsRule?>(null) }
     var open by remember { mutableStateOf(setOf<RuleKind>()) }
-    Text("Explain a bank message to the app, for example \"this means ATM withdrawal\". It is used the next time messages are imported or arrive. Old entries are not changed.", style = MaterialTheme.typography.bodySmall)
+    Text("Explain a bank message to the app, for example \"this means ATM withdrawal\". It is used the next time messages are imported or arrive. Old entries are not changed. Tap a taught message to edit it.", style = MaterialTheme.typography.bodySmall)
     OutlinedButton(onClick = { teaching = true }) { Text("Teach a message") }
+    lastDeleted?.let { d ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Deleted: \"${d.phrase.take(40)}\"", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { rules = rules + d; SmsRules.save(ctx, rules); lastDeleted = null; toast("Restored") }) { Text("Undo") }
+        }
+    }
     RuleKind.values().forEach { k ->
         val mine = rules.filter { it.kind == k }
         val isOpen = k in open
@@ -168,8 +179,9 @@ fun MessageLearnerPage(toast: (String) -> Unit) {
             if (mine.isEmpty()) Text("No messages yet", style = MaterialTheme.typography.bodySmall)
             mine.forEach { r ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("\"${r.phrase.take(80)}\"", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { rules = rules - r; SmsRules.save(ctx, rules) }) { Text("Delete") }
+                    Text("\"${r.phrase.take(80)}\"", Modifier.weight(1f).clickable { editing = r }, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { editing = r }) { Text("Edit") }
+                    TextButton(onClick = { rules = rules - r; SmsRules.save(ctx, rules); lastDeleted = r }) { Text("Delete") }
                 }
             }
         }
@@ -178,35 +190,98 @@ fun MessageLearnerPage(toast: (String) -> Unit) {
     if (teaching) TeachDialog(onDismiss = { teaching = false }, onSave = { r ->
         rules = rules + r; SmsRules.save(ctx, rules); open = open + r.kind; teaching = false; toast("Rule saved")
     })
+    editing?.let { old ->
+        TeachDialog(
+            initialPhrase = old.phrase, initialKind = old.kind,
+            onDismiss = { editing = null },
+            onSave = { r ->
+                rules = if (old in rules) rules.map { if (it == old) r else it } else rules + r
+                SmsRules.save(ctx, rules); open = open + r.kind; editing = null; toast("Rule updated")
+            }
+        )
+    }
 }
 
-/** Learned Merchants page: merchant = category pairs the app remembered. */
+/** Learned Merchants page: merchant = category pairs the app remembered. Tap a row to edit it. */
 @Composable
 fun LearnedMerchantsPage() {
     val ctx = LocalContext.current
     var merchants by remember { mutableStateOf(Prefs.rules(ctx)) }
-    Text("When you change an item's category, the app remembers merchant = category and uses it for new items.", style = MaterialTheme.typography.bodySmall)
+    var editKey by remember { mutableStateOf<String?>(null) }
+    var lastDeleted by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var merging by remember { mutableStateOf(false) }
+    val picked = remember { mutableStateListOf<String>() }
+    Text("When you change an item's category, the app remembers merchant = category and uses it for new items. Tap a merchant to edit it.", style = MaterialTheme.typography.bodySmall)
     Text("${merchants.size} learned", style = MaterialTheme.typography.titleSmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { merging = !merging; picked.clear() }) { Text(if (merging) "Done merging" else "Merge merchants") }
+        if (merging) Button(enabled = picked.size >= 2, onClick = {
+            val target = picked.first()
+            val rest = picked.drop(1)
+            var m = merchants
+            rest.forEach { m = m - it }
+            merchants = m; Prefs.setRules(ctx, m); picked.clear(); merging = false
+        }) { Text("Merge ${picked.size} into first picked") }
+    }
+    if (merging) Text("Tick two or more names that are the same shop. They become the first ticked name (its category wins). This changes the learned rules; past items keep their category.", style = MaterialTheme.typography.bodySmall)
+    lastDeleted?.let { d ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Deleted: ${d.first}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            TextButton(onClick = { merchants = merchants + d; Prefs.setRules(ctx, merchants); lastDeleted = null }) { Text("Undo") }
+        }
+    }
     if (merchants.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
     merchants.entries.sortedBy { it.key }.forEach { (k, v) ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("$k  ->  $v", Modifier.weight(1f))
-            TextButton(onClick = { merchants = merchants - k; Prefs.setRules(ctx, merchants) }) { Text("Delete") }
+            if (merging) Checkbox(checked = k in picked, onCheckedChange = { on -> if (on) picked.add(k) else picked.remove(k) })
+            Text("$k  ->  $v", Modifier.weight(1f).clickable { if (!merging) editKey = k })
+            if (!merging) {
+                TextButton(onClick = { editKey = k }) { Text("Edit") }
+                TextButton(onClick = { merchants = merchants - k; Prefs.setRules(ctx, merchants); lastDeleted = k to v }) { Text("Delete") }
+            }
         }
+    }
+    editKey?.let { key ->
+        var name by remember(key) { mutableStateOf(key) }
+        var cat by remember(key) { mutableStateOf(merchants[key] ?: "") }
+        AlertDialog(
+            onDismissRequest = { editKey = null },
+            title = { Text("Edit learned merchant") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("Merchant") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    OutlinedTextField(cat, { cat = it }, label = { Text("Category") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Row(Modifier.fillMaxWidth()) {
+                        Prefs.categories(ctx).take(4).forEach { c -> TextButton(onClick = { cat = c }) { Text(c) } }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val nk = Prefs.ruleKey(name)
+                    if (nk.isNotBlank() && cat.isNotBlank()) {
+                        merchants = (merchants - key) + (nk to cat.trim())
+                        Prefs.setRules(ctx, merchants)
+                    }
+                    editKey = null
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editKey = null }) { Text("Cancel") } }
+        )
     }
 }
 
 @Composable
-private fun TeachDialog(onDismiss: () -> Unit, onSave: (SmsRule) -> Unit) {
+private fun TeachDialog(onDismiss: () -> Unit, onSave: (SmsRule) -> Unit, initialPhrase: String = "", initialKind: RuleKind = RuleKind.ATM) {
     val ctx = LocalContext.current
-    var phrase by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(RuleKind.ATM) }
+    var phrase by remember { mutableStateOf(initialPhrase) }
+    var kind by remember { mutableStateOf(initialKind) }
     var picking by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf<List<SmsMsg>?>(null) }
     var err by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Teach a message") },
+        title = { Text(if (initialPhrase.isBlank()) "Teach a message" else "Edit taught message") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
                 Text("1. Paste the message, or pick it from your SMS. Then keep only the words that identify it (for example \"ATM\" or \"cash withdrawal\"). Every message containing these words gets the meaning below.", style = MaterialTheme.typography.bodySmall)

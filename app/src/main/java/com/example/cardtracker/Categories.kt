@@ -21,7 +21,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +76,12 @@ fun CategoriesScreen(
     val cats = Prefs.categories(ctx).let { if ("Other" in it) it else it + "Other" }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
     val me = expenses.filter { ymOf(it.date) == ym }
+    val ymLast = ym.minusMonths(1)
+    val mpLast = purchases.filter { ymOf(it.purchaseDate) == ymLast }
+    val meLast = expenses.filter { ymOf(it.date) == ymLast }
+    var caps by remember { mutableStateOf(Prefs.budgets(ctx)) }
+    var capEdit by remember { mutableStateOf<String?>(null) }
+    var capBanner by remember { mutableStateOf<String?>(null) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -105,6 +113,7 @@ fun CategoriesScreen(
                     }
                 } else if (open == null) {
                     Text("Tap a category to see its items. Tap a color dot to change the color.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    capBanner?.let { Text(it, color = Color(0xFFFFB020), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall) }
                     val totals = cats.map { c -> c to (mp.filter { catOfP(it) == c }.sumOf { it.amount - it.refunded } + me.filter { catOfE(it) == c }.sumOf { it.amount }) }
                     val counts = cats.associateWith { c -> mp.count { catOfP(it) == c } + me.count { catOfE(it) == c } }
                     totals.forEach { (c, v) ->
@@ -118,6 +127,23 @@ fun CategoriesScreen(
                                 }
                                 Text(money(v).substringBefore('.'), fontWeight = FontWeight.Bold, modifier = Modifier.clickable { open = c; renameText = c })
                                 Text("  >", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { open = c; renameText = c })
+                            }
+                            run {
+                                val lastV = mpLast.filter { catOfP(it) == c }.sumOf { it.amount - it.refunded } + meLast.filter { catOfE(it) == c }.sumOf { it.amount }
+                                val cap = caps[c] ?: 0.0
+                                val frac = when { cap > 0 -> v / cap; lastV > 0 -> v / lastV; else -> 0.0 }
+                                val barColor = when { cap > 0 && frac >= 1.0 -> Color(0xFFE53935); cap > 0 && frac >= 0.8 -> Color(0xFFFFB020); else -> MaterialTheme.colorScheme.secondary }
+                                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    LinearProgressIndicator(progress = { frac.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = barColor, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Last month: ${money(lastV).substringBefore('.')}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        TextButton(onClick = { capEdit = c }) {
+                                            Text(if (cap > 0) "Cap: ${money(cap).substringBefore('.')}/mo" else "Set monthly cap", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    if (cap > 0 && v >= cap) Text("Over the monthly cap by ${money(v - cap).substringBefore('.')}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
+                                    else if (cap > 0 && v >= cap * 0.8) Text("Close to the monthly cap", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB020), fontWeight = FontWeight.Bold)
+                                }
                             }
                             if (picking) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 var wheel by remember(c) { mutableStateOf(false) }
@@ -147,6 +173,30 @@ fun CategoriesScreen(
                         Button(enabled = newCat.isNotBlank() && newCat.trim() !in cats, onClick = {
                             Prefs.setCategories(ctx, (cats.filter { it != "Other" } + newCat.trim() + "Other").distinct()); newCat = ""; rev++
                         }) { Text("Add") }
+                    }
+                    capEdit?.let { c ->
+                        var txt by remember(c) { mutableStateOf(caps[c]?.let { money(it).substringBefore('.').replace(",", "") } ?: "") }
+                        AlertDialog(
+                            onDismissRequest = { capEdit = null },
+                            title = { Text("Monthly cap - $c") },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedTextField(txt, { txt = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Cap per month (0 = none)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                    Text("This month so far: ${money(totals.firstOrNull { it.first == c }?.second ?: 0.0)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    val v = txt.toDoubleOrNull() ?: 0.0
+                                    caps = if (v > 0) caps + (c to v) else caps - c
+                                    Prefs.setBudgets(ctx, caps)
+                                    val spentNow = totals.firstOrNull { it.first == c }?.second ?: 0.0
+                                    if (v > 0 && spentNow > v) capBanner = "$c is over its cap: ${money(spentNow)} of ${money(v)} this month"
+                                    capEdit = null; rev++
+                                }) { Text("Save") }
+                            },
+                            dismissButton = { TextButton(onClick = { capEdit = null }) { Text("Cancel") } }
+                        )
                     }
                     val otherCount = counts["Other"] ?: 0
                     val allOther = purchases.count { catOfP(it) == "Other" } + expenses.count { catOfE(it) == "Other" }

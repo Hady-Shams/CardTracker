@@ -100,6 +100,8 @@ fun PlanPage(
     val primary = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        MonthlySummary(purchases, expenses, income)
+        MonthlyChart(purchases, expenses)
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
             listOf("Budgets", "Recurring").forEachIndexed { i, l ->
                 Box(
@@ -113,7 +115,7 @@ fun PlanPage(
         }
         when (sub) {
             0 -> BudgetsTab(purchases, expenses, onMonthlyBudgetSaved)
-            else -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring)
+            else -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring, purchases, expenses)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -209,7 +211,7 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
 }
 
 @Composable
-private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit, onDelete: (Recurring) -> Unit) {
+private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit, onDelete: (Recurring) -> Unit, purchases: List<Purchase> = emptyList(), expenses: List<Expense> = emptyList()) {
     val ctx = LocalContext.current
     val today = LocalDate.now()
     var remind by remember { mutableStateOf(Prefs.recurRemind(ctx)) }
@@ -223,6 +225,7 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
             Text("${recurring.size} items", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
         }
     }
+    SuggestedRecurring(purchases, expenses, recurring, onSave)
     if (recurring.isEmpty()) Text("Nothing here yet. Add subscriptions, bills or installments.", color = MaterialTheme.colorScheme.onSurfaceVariant)
     recurring.sortedBy { nextOccurrence(it, today) }.forEachIndexed { i, r ->
         val next = nextOccurrence(r, today)
@@ -373,5 +376,86 @@ fun SafeDetailContent(
             }) { Text("Save") } },
             dismissButton = { TextButton(onClick = { close() }) { Text("Cancel") } }
         )
+    }
+}
+
+/** Last month at a glance: spent, income, saved, top category. */
+@Composable
+private fun MonthlySummary(purchases: List<Purchase>, expenses: List<Expense>, income: List<Income>) {
+    val last = YearMonth.now().minusMonths(1)
+    val spent = Analytics.monthlyTotals(purchases, expenses, 1, last).firstOrNull()?.second ?: 0.0
+    val inc = income.filter { ymOf(it.date) == last }.sumOf { it.amount }
+    val topCat = monthCategorySpend(purchases, expenses, last).maxByOrNull { it.value }
+    Tile(MaterialTheme.colorScheme.primaryContainer) {
+        Text("Last month summary", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Spent", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text("EGP ${whole(spent)}", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Income", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text("EGP ${whole(inc)}", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(if (inc - spent >= 0) "Saved" else "Overspent", color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text("EGP ${whole(kotlin.math.abs(inc - spent))}", color = if (inc - spent >= 0) C_CASH else C_RED, fontWeight = FontWeight.Bold)
+        }
+        if (topCat != null) Text("Top category: ${topCat.key} (${whole(topCat.value)})", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Simple bar chart: total spending per month, last 6 months. */
+@Composable
+private fun MonthlyChart(purchases: List<Purchase>, expenses: List<Expense>) {
+    val totals = Analytics.monthlyTotals(purchases, expenses, 6, YearMonth.now())
+    val maxV = (totals.maxOfOrNull { it.second } ?: 0.0).coerceAtLeast(1.0)
+    Row2 {
+        Text("Spending by month", fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth().height(120.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            totals.forEach { (_, v) ->
+                Box(
+                    Modifier.weight(1f).height((110 * (v / maxV)).dp.coerceAtLeast(3.dp))
+                        .background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            totals.forEach { (ym, v) ->
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(ym.month.name.take(3).lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(whole(v).substringBefore('.'), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+/** Auto-detected likely recurring items (same merchant + similar amount in 3+ months). */
+@Composable
+private fun SuggestedRecurring(purchases: List<Purchase>, expenses: List<Expense>, recurring: List<Recurring>, onSave: (Recurring) -> Unit) {
+    val ctx = LocalContext.current
+    var dismissed by remember { mutableStateOf(Prefs.dismissedRecurring(ctx)) }
+    val existing = recurring.map { it.name.trim().lowercase() }.toSet()
+    val items = purchases.filter { !it.isTransfer }.map { Triple(it.description, it.amount - it.refunded, it.purchaseDate) } +
+        expenses.map { Triple(it.merchant, it.amount, it.date) }
+    val suggestions = Analytics.detectRecurring(items, existing + dismissed)
+    if (suggestions.isEmpty()) return
+    Text("Suggested recurring", fontWeight = FontWeight.Bold)
+    suggestions.forEach { sg ->
+        Row2 {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(sg.name, fontWeight = FontWeight.SemiBold)
+                    Text("About ${whole(sg.amount)} - seen in ${sg.months} months", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = {
+                    onSave(Recurring(id = 0, name = sg.name, amount = sg.amount, yearly = false, nextDate = Analytics.nextMonthDate(sg.lastDate)))
+                }) { Text("Add") }
+                TextButton(onClick = {
+                    dismissed = dismissed + sg.key; Prefs.setDismissedRecurring(ctx, dismissed)
+                }) { Text("Dismiss") }
+            }
+        }
     }
 }

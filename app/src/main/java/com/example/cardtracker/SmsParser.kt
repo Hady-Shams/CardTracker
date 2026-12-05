@@ -148,7 +148,8 @@ data class ImportStats(
     val debitAdded: Int = 0,
     val depositAdded: Int = 0,
     val skipped: List<SkippedMsg> = emptyList(),
-    val warnings: List<SkippedMsg> = emptyList()
+    val warnings: List<SkippedMsg> = emptyList(),
+    val addedAmounts: List<Double> = emptyList()
 ) {
     fun describe(days: Int): String =
         if (scanned == 0) {
@@ -158,8 +159,9 @@ data class ImportStats(
         } else summary()
 
     fun summary(): String =
-        "Scanned $scanned messages: $creditAdded credit, $debitAdded debit, $depositAdded deposits added, $duplicate already imported, " +
-            "${unparsed + ignored} skipped."
+        "Scanned $scanned messages: $creditAdded credit, $debitAdded debit, $depositAdded deposits added, $duplicate duplicates skipped, " +
+            "${unparsed + ignored} skipped." +
+            (if (addedAmounts.isNotEmpty()) " ${Analytics.unusualCount(addedAmounts)} unusually large." else "")
 }
 
 object SmsImporter {
@@ -349,11 +351,13 @@ object SmsImporter {
     private fun ImportStats.with(r: Result, text: String): ImportStats {
         val sk = if (r == Result.UNPARSED || r == Result.IGNORED || r == Result.NO_CARD || r == Result.DELETED) skipped + SkippedMsg(text.take(120), reasonOf(r, text)) else skipped
         val wn = if (r == Result.ADDED_UNSURE) warnings + SkippedMsg(text.take(120), "No card digits in the message - saved on credit") else warnings
+        val amtAdded = if (r == Result.ADDED || r == Result.ADDED_UNSURE || r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT)
+            SmsParser.amountOf(text)?.let { addedAmounts + it } ?: addedAmounts else addedAmounts
         return when (r) {
-            Result.ADDED_UNSURE -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, warnings = wn)
-            Result.ADDED -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1)
-            Result.ADDED_DEBIT -> copy(scanned = scanned + 1, added = added + 1, debitAdded = debitAdded + 1)
-            Result.ADDED_DEPOSIT -> copy(scanned = scanned + 1, added = added + 1, depositAdded = depositAdded + 1)
+            Result.ADDED_UNSURE -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, warnings = wn, addedAmounts = amtAdded)
+            Result.ADDED -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, addedAmounts = amtAdded)
+            Result.ADDED_DEBIT -> copy(scanned = scanned + 1, added = added + 1, debitAdded = debitAdded + 1, addedAmounts = amtAdded)
+            Result.ADDED_DEPOSIT -> copy(scanned = scanned + 1, added = added + 1, depositAdded = depositAdded + 1, addedAmounts = amtAdded)
             Result.DUPLICATE -> copy(scanned = scanned + 1, duplicate = duplicate + 1)
             Result.UNPARSED -> copy(scanned = scanned + 1, unparsed = unparsed + 1, skipped = sk)
             Result.IGNORED -> copy(scanned = scanned + 1, ignored = ignored + 1, skipped = sk)

@@ -113,6 +113,12 @@ class MainActivity : ComponentActivity() {
     companion object {
         var unlocked = false
         var suppress = false
+        var pendingAddExpense = false
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("openAddExpense", false)) pendingAddExpense = true
     }
 
     override fun onStop() {
@@ -123,6 +129,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent?.getBooleanExtra("openAddExpense", false) == true) pendingAddExpense = true
+        UiState.hideAmounts = Prefs.hideAmounts(this)
         Reminders.schedule(this)
         setContent {
             var dark by remember { mutableStateOf(Prefs.dark(this@MainActivity)) }
@@ -226,11 +234,22 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var sortNewest by remember { mutableStateOf(Prefs.sortNewest(ctx)) }
     fun toggleSort() { sortNewest = !sortNewest; Prefs.setSortNewest(ctx, sortNewest) }
     var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
+    LaunchedEffect(Unit) {
+        if (MainActivity.pendingAddExpense) {
+            MainActivity.pendingAddExpense = false
+            tab = 0
+            expenseTarget = null to "CASH"
+        }
+    }
     androidx.activity.compose.BackHandler(enabled = tab != 0) { if (showCal) showCal = false else tab = 0 }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let { vm.exportTo(it) }
+    }
+    var csvMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let { vm.exportCsvTo(it, csvMonth) }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pendingRestore = uri
@@ -371,6 +390,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
                     var topMenu by remember { mutableStateOf(false) }
+                    TextButton(onClick = {
+                        UiState.hideAmounts = !UiState.hideAmounts
+                        Prefs.setHideAmounts(ctx, UiState.hideAmounts)
+                    }) { Text(if (UiState.hideAmounts) "Show amounts" else "Hide amounts", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
                     if (cardsMode == 0) TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
                     Box {
                         TextButton(onClick = { topMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
@@ -434,11 +457,24 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onSetCategory = { p, e, c, learn -> vm.setItemCategory(p, e, c, learn) },
                         onAssignMerchant = { m, c -> vm.assignMerchantCategory(m, c) },
                         onRenameCategory = { o, n -> vm.renameCategory(o, n) },
-                        onRemoveCategory = { vm.removeCategory(it) },
+                        onRemoveCategory = { name ->
+                            vm.removeCategoryTracked(name)
+                            scope.launch {
+                                val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                    snackbar.showSnackbar("Category removed", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                }
+                                if (r == SnackbarResult.ActionPerformed) vm.undoRemoveCategory()
+                            }
+                        },
                         recurring = recurringList, income = incomeList,
                         onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
                         sortNewest = sortNewest, onToggleSort = ::toggleSort,
-                        onRankPurchase = { p, r -> vm.setPurchaseRank(p, r) }, onRankExpense = { e, r -> vm.setExpenseRank(e, r) }
+                        onRankPurchase = { p, r -> vm.setPurchaseRank(p, r) }, onRankExpense = { e, r -> vm.setExpenseRank(e, r) },
+                        onExportCsv = { m ->
+                            csvMonth = m
+                            MainActivity.suppress = true
+                            csvLauncher.launch("CardTracker-sheet-$m.csv")
+                        }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
                     2 -> StatsDialog(cards, spendPurchases, expenses) {}
@@ -458,6 +494,11 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onRestorePicked = {
                             MainActivity.suppress = true
                             restoreLauncher.launch(arrayOf("*/*"))
+                        },
+                        onExportCsv = {
+                            csvMonth = null
+                            MainActivity.suppress = true
+                            csvLauncher.launch("CardTracker-sheet.csv")
                         },
                         onLockChanged = onLockChanged,
                         onThemeChanged = onThemeChanged,
@@ -942,8 +983,19 @@ fun CreditTransactionsCard(
                     }
                 }
             }
-            val active = purchases.filter { !it.archived }
+            var txQuery by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = txQuery, onValueChange = { txQuery = it },
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search this card's purchases") }
+            )
+            val tq = txQuery.trim().lowercase()
+            val active = purchases.filter { !it.archived }.filter {
+                tq.isBlank() || it.description.lowercase().contains(tq) || (it.category ?: "").lowercase().contains(tq) ||
+                    money(it.amount).contains(tq) || it.amount.toString().contains(tq)
+            }
             if (active.isEmpty() && purchases.none { it.archived }) Text("No purchases yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (active.isEmpty() && tq.isNotBlank()) Text("Nothing matches this search", color = MaterialTheme.colorScheme.onSurfaceVariant)
             // A month group whose entries are all settled moves whole into the "Paid" section at the bottom.
             val groupsAll = Calculator.groupPurchases(s.card, active)
             val paidOrdered = (if (sortNewest) groupsAll.reversed() else groupsAll).filter { it.allPaid }
@@ -1133,9 +1185,9 @@ fun PurchaseRow(
                         }
                     }
                     Column(Modifier.padding(start = 8.dp, end = 4.dp), horizontalAlignment = Alignment.End) {
-                        Text(money(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text(amt(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         if (p.refunded > 0 && p.months <= 1) Text(
-                            "was ${money(p.amount)}", style = MaterialTheme.typography.labelSmall,
+                            "was ${amt(p.amount)}", style = MaterialTheme.typography.labelSmall,
                             textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1513,16 +1565,19 @@ val bentoLight = lightColorScheme(
 )
 
 val bentoDark = darkColorScheme(
-    primary = Color(0xFFFF8A5C), onPrimary = Color(0xFF3A1300),
-    primaryContainer = Color(0xFF7A3418), onPrimaryContainer = Color(0xFFFFDBCC),
-    secondary = Color(0xFF9AA6FF), onSecondary = Color(0xFF14196B),
-    secondaryContainer = Color(0xFF2D3570), onSecondaryContainer = Color(0xFFDDE1FF),
-    tertiary = Color(0xFFFFD166), onTertiary = Color(0xFF3A2800),
+    primary = Color(0xFF6D5CFF), onPrimary = Color.White,
+    primaryContainer = Color(0xFF2A2358), onPrimaryContainer = Color(0xFFDCD6FF),
+    secondary = Color(0xFF00C2A8), onSecondary = Color(0xFF00332B),
+    secondaryContainer = Color(0xFF0E3A33), onSecondaryContainer = Color(0xFFB9F5E9),
+    tertiary = Color(0xFFFFB020), onTertiary = Color(0xFF3A2800),
     tertiaryContainer = Color(0xFF4A3A0E), onTertiaryContainer = Color(0xFFFFE9A8),
-    background = Color(0xFF14100E), onBackground = Color(0xFFF4EBE3),
-    surface = Color(0xFF14100E), onSurface = Color(0xFFF4EBE3),
-    surfaceVariant = Color(0xFF3A302A), onSurfaceVariant = Color(0xFFC9B8A8),
-    surfaceContainer = Color(0xFF1E1815), surfaceContainerHigh = Color(0xFF241D1A),
-    surfaceContainerHighest = Color(0xFF2E2622), surfaceContainerLow = Color(0xFF1A1411),
-    outline = Color(0xFF8A7868)
+    error = Color(0xFFFF6B6B), onError = Color.White,
+    errorContainer = Color(0xFF5A1E24), onErrorContainer = Color(0xFFFFD9DC),
+    background = Color(0xFF0B1020), onBackground = Color(0xFFF2F4FF),
+    surface = Color(0xFF0B1020), onSurface = Color(0xFFF2F4FF),
+    surfaceVariant = Color(0xFF1E2A4A), onSurfaceVariant = Color(0xFF9AA7D0),
+    surfaceContainer = Color(0xFF151D38), surfaceContainerHigh = Color(0xFF1A2342),
+    surfaceContainerHighest = Color(0xFF232F55), surfaceContainerLow = Color(0xFF10172C),
+    outline = Color(0xFF26335F), outlineVariant = Color(0xFF26335F)
 )
+

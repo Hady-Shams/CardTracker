@@ -77,7 +77,7 @@ private fun num(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
 private fun whole(v: Double) = money(v)
 
 val DEBIT_COLORS = listOf(0xFF2F7BFF.toInt(), 0xFFF26B3A.toInt(), 0xFF4CC9A0.toInt(), 0xFFF7B731.toInt(), 0xFFB39DDB.toInt())
-val CREDIT_GRADS = listOf(0xFFE5622F, 0xFF5B6CFF, 0xFF2E9E7A, 0xFFB06AD8)
+val CREDIT_GRADS = listOf(0xFF6D5CFF, 0xFF00C2A8, 0xFF8A5CFF, 0xFF0E7A8C)
 
 fun debitBalance(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expense>, transfers: List<Transfer> = emptyList()): Double =
     debitBalanceOf(c, deposits, expenses, transfers)
@@ -105,7 +105,7 @@ fun WalletCardVisual(
     rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier,
     footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null
 ) {
-    val c2 = Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
+    val c2 = if (c1 == Color(0xFF6D5CFF)) Color(0xFF00C2A8) else Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
         modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(26.dp)).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -450,14 +450,14 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
             val days = s.dueDate?.let { java.time.temporal.ChronoUnit.DAYS.between(today, it) }
             val dueText = when {
                 s.dueDate == null -> "Nothing due"
-                s.overdue -> "Overdue by ${-days!!} days: ${money(s.dueAmount)}"
-                days == 0L -> "Due today: ${money(s.dueAmount)}"
-                else -> "Next due ${money(s.dueAmount)} by ${s.dueDate}"
+                s.overdue -> "Overdue by ${-days!!} days: ${amt(s.dueAmount)}"
+                days == 0L -> "Due today: ${amt(s.dueAmount)}"
+                else -> "Next due ${amt(s.dueAmount)} by ${s.dueDate}"
             }
             WalletCardVisual(
                 title = s.card.name, last4 = s.card.last4, badge = if (s.owedOverridden) "edited" else null,
-                leftLabel = "OWED", leftValue = whole(s.remaining), rightLabel = "AVAILABLE", rightValue = whole(s.available),
-                ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${whole(limit)}",
+                leftLabel = "OWED", leftValue = amt(s.remaining), rightLabel = "AVAILABLE", rightValue = amt(s.available),
+                ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${amt(limit)}",
                 footer2 = dueText, footer2Color = if (s.overdue) Color(0xFFFF8A80) else Color(0xFFE8E8EE),
                 action = if (s.dueItems.isNotEmpty()) ("Mark paid" to { onPay(s) }) else null,
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
@@ -523,7 +523,7 @@ fun DebitPage(
                 val c = shown[i]
                 WalletCardVisual(
                     title = c.name, last4 = c.last4, badge = null,
-                    leftLabel = "BALANCE", leftValue = whole(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
+                    leftLabel = "BALANCE", leftValue = amt(debitBalance(c, deposits, expenses, transfers)), rightLabel = "", rightValue = "",
                     ratio = null, footer = if (c.smsSender.isNullOrBlank()) "No SMS sender set" else "SMS: ${c.smsSender}", c1 = Color(c.color),
                     modifier = Modifier.clickable { onEdit(c) }
                 )
@@ -548,19 +548,19 @@ fun DebitPage(
                     }
                     val all = mutableListOf<TxLine>()
                     expenses.filter { it.debitCardId == c.id && !it.archived }.forEach { e ->
-                        all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, false,
+                        all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, false,
                             subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "", key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, flagged = e.flagged,
                             onArchive = { onLineAction('E', e.id, "archive") }, onTrash = { onLineAction('E', e.id, "trash") }, onFlag = { onLineAction('E', e.id, "flag") }) { onOpenExpense(e) })
                     }
                     deposits.filter { it.cardId == c.id && !it.archived }.forEach { d ->
-                        all.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, false,
+                        all.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + amt(d.amount), d.amount, 1, false,
                             key = "D" + d.id, rank = d.rank, tie = d.id * 1e-7,
                             onArchive = { onLineAction('D', d.id, "archive") }, onTrash = { onLineAction('D', d.id, "trash") }) { onEditDeposit(d) })
                     }
                     transfers.filter { (it.fromRef == "D:" + c.id || it.toRef == "D:" + c.id) && !it.archived }.forEach { t ->
                         val out = t.fromRef == "D:" + c.id
                         all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, creditCards, cards),
-                            (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, false,
+                            (if (out) "-" else "+") + amt(t.amount), if (out) -t.amount else t.amount, 2, false,
                             key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
                             onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                     }
@@ -692,7 +692,7 @@ fun ImportReportDialog(st: ImportStats, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Scanned ${st.scanned} messages", style = MaterialTheme.typography.bodySmall)
                 listOf("Credit added" to st.creditAdded, "Debit added" to st.debitAdded, "Deposits added" to st.depositAdded,
-                    "Already imported" to st.duplicate, "Skipped" to (st.unparsed + st.ignored)).forEach { (n, v) ->
+                    "Duplicates skipped" to st.duplicate, "Unusually large" to Analytics.unusualCount(st.addedAmounts), "Skipped" to (st.unparsed + st.ignored)).forEach { (n, v) ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(n); Text("$v", fontWeight = FontWeight.Bold)
                     }

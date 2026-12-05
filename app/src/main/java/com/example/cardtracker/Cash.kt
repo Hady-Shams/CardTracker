@@ -17,6 +17,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -76,7 +77,7 @@ fun CashPage(
     if (edit) AmountDialog("Cash in hand", bal, { edit = false }) { onSetBalance(it, bal); edit = false }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         WalletCardVisual(
-            title = "Cash in hand", last4 = null, badge = null, leftLabel = "BALANCE", leftValue = money(bal).substringBefore('.'),
+            title = "Cash in hand", last4 = null, badge = null, leftLabel = "BALANCE", leftValue = amtShort(bal),
             rightLabel = "", rightValue = "", ratio = null, footer = "Tap to edit", c1 = C_CASH,
             modifier = Modifier.clickable { edit = true }
         )
@@ -95,19 +96,30 @@ fun CashPage(
                 }
                 val all = mutableListOf<TxLine>()
                 expenses.filter { it.type != "DEBIT" && !it.archived }.forEach { e ->
-                    all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, false,
+                    all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, false,
                         subSuffix = if (e.photo != null) " \u2022 \uD83D\uDCF7" else "", key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, flagged = e.flagged,
                         onArchive = { onLineAction('E', e.id, "archive") }, onTrash = { onLineAction('E', e.id, "trash") }, onFlag = { onLineAction('E', e.id, "flag") }) { onOpenExpense(e) })
                 }
                 transfers.filter { (it.fromRef == "CASH" || it.toRef == "CASH") && !it.archived }.forEach { t ->
                     val out = t.fromRef == "CASH"
                     all.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, credits, debits),
-                        (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, false,
+                        (if (out) "-" else "+") + amt(t.amount), if (out) -t.amount else t.amount, 2, false,
                         key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
                         onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                 }
+                var cashQuery by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    value = cashQuery, onValueChange = { cashQuery = it },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Search cash transactions") }
+                )
+                val cq = cashQuery.trim().lowercase()
+                val shownLines = if (cq.isBlank()) all else all.filter {
+                    it.name.lowercase().contains(cq) || it.amountText.replace(",", "").contains(cq) || money(it.amountNum).contains(cq)
+                }
                 if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MonthGrouped(all, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> C_CASH }, onGroupArchived = onGroupArchived)
+                else if (shownLines.isEmpty()) Text("Nothing matches this search", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> C_CASH }, onGroupArchived = onGroupArchived)
             }
         }
         Spacer(Modifier.height(80.dp))

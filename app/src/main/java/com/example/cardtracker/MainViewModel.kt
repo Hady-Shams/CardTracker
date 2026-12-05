@@ -210,6 +210,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (es.isNotEmpty()) db.expenseDao().updateAll(es.map { it.copy(category = n) })
     }
 
+    // Snapshot of the last removed category, so its delete can be undone (items, rules, budget, color).
+    private var removedCatSnapshot: Triple<String, List<Purchase>, List<Expense>>? = null
+    private var removedCatRules: Map<String, String> = emptyMap()
+    private var removedCatBudget: Double? = null
+    private var removedCatColor: Int? = null
+
+    fun removeCategoryTracked(name: String) = viewModelScope.launch {
+        val ctx = getApplication<Application>()
+        removedCatSnapshot = Triple(name,
+            db.purchaseDao().everything().filter { it.category == name },
+            db.expenseDao().all().filter { it.category == name })
+        removedCatRules = Prefs.rules(ctx).filterValues { it == name }
+        removedCatBudget = Prefs.budgets(ctx)[name]
+        removedCatColor = Prefs.catColors(ctx)[name]
+        removeCategory(name)
+    }
+
+    fun undoRemoveCategory() = viewModelScope.launch {
+        val snap = removedCatSnapshot ?: return@launch
+        val (name, ps, es) = snap
+        val ctx = getApplication<Application>()
+        if (name !in Prefs.categories(ctx)) Prefs.setCategories(ctx, Prefs.categories(ctx) + name)
+        if (ps.isNotEmpty()) db.purchaseDao().updateAll(ps)
+        if (es.isNotEmpty()) db.expenseDao().updateAll(es)
+        if (removedCatRules.isNotEmpty()) Prefs.setRules(ctx, Prefs.rules(ctx) + removedCatRules)
+        removedCatBudget?.let { Prefs.setBudgets(ctx, Prefs.budgets(ctx) + (name to it)) }
+        removedCatColor?.let { Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (name to it)) }
+        removedCatSnapshot = null
+    }
+
     fun removeCategory(name: String) = viewModelScope.launch {
         val ctx = getApplication<Application>()
         if (name == "Other") return@launch
@@ -494,6 +524,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message.value = "Backup saved"
         } catch (e: Exception) {
             message.value = "Backup failed: ${e.message}"
+        }
+    }
+
+    /** Spreadsheet (CSV) export of purchases + expenses; [ym] null = all months, else only that month. */
+    fun exportCsvTo(uri: Uri, ym: java.time.YearMonth?) = viewModelScope.launch {
+        try {
+            val csv = withContext(Dispatchers.IO) {
+                val ps = db.purchaseDao().everything().filter { ym == null || ymOf(it.purchaseDate) == ym }
+                val es = db.expenseDao().all().filter { ym == null || ymOf(it.date) == ym }
+                val cardNames = db.cardDao().all().associate { it.id to it.label }
+                val debitNames = db.debitDao().all().associate { it.id to (it.name + (it.last4?.let { l -> " $l" } ?: "")) }
+                Analytics.buildCsv(ps, es, cardNames, debitNames)
+            }
+            withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(csv.toByteArray()) }
+            }
+            message.value = "Sheet saved"
+        } catch (e: Exception) {
+            message.value = "Sheet export failed: ${e.message}"
         }
     }
 
