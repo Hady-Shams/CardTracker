@@ -243,6 +243,11 @@ class DueWidget : AppWidgetProvider() {
         } else super.onReceive(context, intent)
     }
 
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, newOptions: android.os.Bundle) {
+        super.onAppWidgetOptionsChanged(context, manager, id, newOptions)
+        refresh(context)
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pr = goAsync()
         Thread {
@@ -290,7 +295,9 @@ class DueWidget : AppWidgetProvider() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             for (id in ids) {
-                val v = RemoteViews(c.packageName, R.layout.widget_due)
+                // Tall layout when the widget is 90dp or taller, compact 4x1 layout otherwise.
+                val h = m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+                val v = RemoteViews(c.packageName, if (h >= 90) R.layout.widget_due else R.layout.widget_due_compact)
                 v.setTextViewText(R.id.w_safe, safeText)
                 v.setTextViewText(R.id.w_up, upText)
                 v.setImageViewResource(R.id.w_eye, if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye_open)
