@@ -49,7 +49,7 @@ object SafeToSpend {
     }
 }
 
-data class SpentLine(val date: LocalDate, val title: String, val sub: String, val amount: Double)
+data class SpentLine(val date: LocalDate, val title: String, val sub: String, val amount: Double, val paid: Boolean = false)
 
 object SpentBreakdown {
     /** Same filters as SafeToSpend.compute, but item by item, so the lines add up to the Spent number. */
@@ -71,7 +71,7 @@ object SpentBreakdown {
                     val d = Calculator.installmentPayDate(c, p, k)
                     if (a > 0.000001 && !d.isAfter(end) && (!d.isBefore(start) || !paid)) {
                         val inst = if (m > 1) " \u2022 installment ${k + 1}/$m" else ""
-                        cr.add(SpentLine(d, p.description.ifBlank { "Purchase" }, "${c.label}$inst \u2022 " + if (paid) "paid" else "unpaid", a))
+                        cr.add(SpentLine(d, p.description.ifBlank { "Purchase" }, "${c.label}$inst \u2022 " + if (paid) "paid" else "unpaid", a, paid))
                     }
                 }
                 for (k in 0 until paidN) add(k, Calculator.installmentOf(p), true)

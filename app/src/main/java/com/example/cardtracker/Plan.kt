@@ -290,6 +290,38 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
 }
 
 @Composable
+private fun SpentGroup(title: String, total: Double, indent: Int, big: Boolean, content: @Composable () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(start = indent.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+            .clickable { open = !open }.padding(horizontal = 12.dp, vertical = if (big) 10.dp else 7.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text((if (open) "\u25BE " else "\u25B8 ") + title, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+        Text(money(total).substringBefore('.'), fontWeight = FontWeight.Bold)
+    }
+    if (open) content()
+}
+
+@Composable
+private fun SpentDays(lines: List<SpentLine>, fmt: java.time.format.DateTimeFormatter, keyPrefix: String, indent: Int, creditStyle: Boolean) {
+    if (lines.isEmpty()) Text("None.", Modifier.padding(start = indent.dp), style = MaterialTheme.typography.bodySmall)
+    lines.groupBy { it.date }.toSortedMap(compareByDescending { it }).forEach { (d, ls) ->
+        SpentGroup(d.format(fmt), ls.sumOf { it.amount }, indent, false) {
+            ls.forEach { l ->
+                Row(Modifier.fillMaxWidth().padding(start = (indent + 12).dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f)) {
+                        Text(l.title)
+                        Text(if (creditStyle) "Pay date ${l.date} \u2022 ${l.sub}" else "${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(money(l.amount))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SafeDetailContent(
     purchases: List<Purchase>, expenses: List<Expense>, summaries: List<CardSummary>,
     income: List<Income>, recurring: List<Recurring>, onSave: (Income) -> Unit, onDelete: (Income) -> Unit,
@@ -312,26 +344,20 @@ fun SafeDetailContent(
             onDismissRequest = { showSpent = false },
             title = { Text("Spent this month") },
             text = {
+                val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE d MMM", java.util.Locale.ENGLISH)
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Debit and cash expenses: ${whole(sr.debitCash)}", fontWeight = FontWeight.Bold)
-                    if (dcLines.isEmpty()) Text("None this month.", style = MaterialTheme.typography.bodySmall)
-                    dcLines.forEach { l ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) { Text(l.title); Text("${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            Text(money(l.amount))
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Text("Credit bills due this month: ${whole(sr.creditDue)}", fontWeight = FontWeight.Bold)
-                    if (crLines.isEmpty()) Text("None this month.", style = MaterialTheme.typography.bodySmall)
-                    crLines.forEach { l ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(Modifier.weight(1f)) { Text(l.title); Text("Pay date ${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            Text(money(l.amount))
-                        }
-                    }
-                    Spacer(Modifier.height(8.dp))
                     Text("Total spent: ${whole(spent)}", fontWeight = FontWeight.Bold)
+                    SpentGroup("Cash", dcLines.filter { it.sub != "Debit" }.sumOf { it.amount }, 0, true) {
+                        SpentDays(dcLines.filter { it.sub != "Debit" }, dayFmt, "cash", 14, false)
+                    }
+                    SpentGroup("Debit", dcLines.filter { it.sub == "Debit" }.sumOf { it.amount }, 0, true) {
+                        SpentDays(dcLines.filter { it.sub == "Debit" }, dayFmt, "debit", 14, false)
+                    }
+                    SpentGroup("Credit", crLines.sumOf { it.amount }, 0, true) {
+                        val unp = crLines.filter { !it.paid }; val pd = crLines.filter { it.paid }
+                        SpentGroup("Unpaid", unp.sumOf { it.amount }, 14, false) { SpentDays(unp, dayFmt, "cunpaid", 28, true) }
+                        SpentGroup("Paid", pd.sumOf { it.amount }, 14, false) { SpentDays(pd, dayFmt, "cpaid", 28, true) }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { showSpent = false }) { Text("Close") } }

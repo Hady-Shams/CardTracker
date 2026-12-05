@@ -16,6 +16,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -105,19 +109,25 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
 
 @Composable
 private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text("EGP " + money(list.sumOf { it.amount }).substringBefore('.'), fontWeight = FontWeight.SemiBold)
+    var open by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+            .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(money(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
     }
-    HorizontalDivider()
-    if (list.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
-    list.forEach { i ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) {
-                Text(i.label, fontWeight = FontWeight.SemiBold)
-                Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (open) {
+        if (list.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
+        list.forEach { i ->
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f)) {
+                    Text(i.label, fontWeight = FontWeight.SemiBold)
+                    Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(money(i.amount), fontWeight = FontWeight.Bold)
             }
-            Text(money(i.amount), fontWeight = FontWeight.Bold)
         }
     }
 }

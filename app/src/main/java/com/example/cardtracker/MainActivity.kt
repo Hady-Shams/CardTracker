@@ -1,8 +1,7 @@
 package com.example.cardtracker
 
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.content.Intent
@@ -379,14 +378,22 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
 
     Scaffold(
         bottomBar = {
-            androidx.compose.material3.NavigationBar(
-                modifier = Modifier.height(64.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
-            ) {
-                listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(
-                        selected = tab == i, onClick = { tab = i; if (i != 1) { showCal = false; showArchive = false } },
-                        icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
-                    )
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
+                Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+                    listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                        val sel = tab == i
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().clickable { tab = i; if (i != 1) { showCal = false; showArchive = false } },
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                Modifier.background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp))
+                                    .padding(horizontal = 14.dp, vertical = 1.dp)
+                            ) { Text(icon, fontSize = 16.sp) }
+                            Text(label, fontSize = 9.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                 }
             }
         },
