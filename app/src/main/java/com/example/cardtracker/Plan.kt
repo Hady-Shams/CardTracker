@@ -100,8 +100,6 @@ fun PlanPage(
     val primary = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        MonthlySummary(purchases, expenses, income)
-        MonthlyChart(purchases, expenses)
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
             listOf("Budgets", "Recurring").forEachIndexed { i, l ->
                 Box(

@@ -120,6 +120,7 @@ fun ExpensesPage(
     onExportCsv: (YearMonth) -> Unit = {}
 ) {
     var showSafe by remember { mutableStateOf(false) }
+    var showUpcoming by remember { mutableStateOf(false) }
     var ym by remember { mutableStateOf(YearMonth.now()) }
     var filter by remember { mutableStateOf("ALL") }
     var query by remember { mutableStateOf("") }
@@ -181,6 +182,10 @@ fun ExpensesPage(
                 }
             }
         }
+        val upToday = java.time.LocalDate.now()
+        val upcomingItems = Upcoming.list(cards, allPurchases, recurring, upToday)
+        UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
+        if (showUpcoming) UpcomingPage(upcomingItems, upToday) { showUpcoming = false }
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
@@ -194,7 +199,6 @@ fun ExpensesPage(
             }
             OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f)) { Text("Trash" + if (trashCount > 0) " ($trashCount)" else "") }
         }
-        OutlinedButton(onClick = { onExportCsv(ym) }, modifier = Modifier.fillMaxWidth()) { Text("Export this month (CSV sheet)") }
         // total tile
         Column(
             Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)).padding(20.dp)
@@ -221,7 +225,7 @@ fun ExpensesPage(
         M3Card(Modifier.fillMaxWidth().clickable { showCats = true }, shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("By category  (tap to edit)", fontWeight = FontWeight.Bold)
+                    Text("By category", fontWeight = FontWeight.Bold)
                     if (cat.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
                     cat.take(6).forEachIndexed { i, (n, v) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -440,7 +444,7 @@ fun ExpensesPage(
 }
 
 @Composable
-fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null, sourceText: String? = null, sourceLoading: Boolean = false) {
+fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = null, debitCards: List<DebitCard> = emptyList(), onDismiss: () -> Unit, onSave: (Expense) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null, sourceText: String? = null, sourceLoading: Boolean = false, lockType: Boolean = false) {
     var amount by remember { mutableStateOf(initial?.amount?.let { fmt2(it) } ?: "") }
     var merchant by remember { mutableStateOf(initial?.merchant ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -470,11 +474,11 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                     }
                     if (currency.trim().uppercase() != "EGP") Text("Saved in EGP: amount x rate. The original stays in the note.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!lockType) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(type == "CASH", { type = "CASH" }, { Text("Cash") })
                     FilterChip(type == "DEBIT", { type = "DEBIT" }, { Text("Debit") })
                 }
-                if (type == "DEBIT" && debitCards.isNotEmpty()) {
+                if (!lockType && type == "DEBIT" && debitCards.isNotEmpty()) {
                     Text("Debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FilterChip(debitCardId == null, { debitCardId = null }, { Text("None") })

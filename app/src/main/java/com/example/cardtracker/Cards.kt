@@ -295,14 +295,20 @@ fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDr
                 l.kind == 1 -> C_CASH
                 else -> MaterialTheme.colorScheme.onSurface
             }
-            Column(Modifier.weight(1f)) {
-                Text((if (l.kind == 2) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (dim) FontWeight.Normal else FontWeight.SemiBold, color = nameCol)
-                Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.weight(1f).then(if (l.flagged) Modifier.background(FLAG_RED.copy(alpha = 0.14f)).padding(vertical = 4.dp) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+                if (l.flagged) {
+                    Box(Modifier.width(5.dp).height(28.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                    Spacer(Modifier.width(10.dp))
+                }
+                Column(Modifier.weight(1f)) {
+                    Text((if (l.kind == 2) "\u2194 " else "") + l.name, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        fontWeight = if (dim) FontWeight.Normal else FontWeight.SemiBold, color = nameCol)
+                    Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(8.dp))
+                if (l.chip.isNotEmpty()) Text(l.chip, style = MaterialTheme.typography.labelSmall, color = Color(l.chipColor), fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
+                Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
             }
-            Spacer(Modifier.width(8.dp))
-            if (l.chip.isNotEmpty()) Text(l.chip, style = MaterialTheme.typography.labelSmall, color = Color(l.chipColor), fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
-            Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
         }
     }
     if (onStep != null && !dim) ReorderBox(onStep, onDrop) { row() } else row()

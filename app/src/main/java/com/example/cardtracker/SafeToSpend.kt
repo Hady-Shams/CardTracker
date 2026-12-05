@@ -68,8 +68,9 @@ fun SafeToSpendCard(r: SafeResult, month: String, onClick: () -> Unit) {
             Text("Tap here to add it", color = ink.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
         } else {
             Text("EGP ${money(r.safe).substringBefore('.')}", color = ink, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Text("Income ${w(r.income)}   Debit + cash spent ${w(r.debitCash)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
-            Text("Recurring still due ${w(r.recurring)}   Credit bill due ${w(r.creditDue)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
+            Text("Debit + Cash this month: ${w(r.debitCash)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
+            Text("Credit bills due this month: ${w(r.creditDue)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
+            Text("Income ${w(r.income)}   Recurring still due ${w(r.recurring)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
         }
         Text("Credit due later: ${w(r.dueLater)}", color = ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
         Text("Tap for income and details", color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)

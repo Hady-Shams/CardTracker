@@ -188,6 +188,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var creditSel by remember { mutableStateOf(0) }
     var debitSel by remember { mutableStateOf(0) }
     var expensePresetDebit by remember { mutableStateOf<Int?>(null) }
+    var expenseLocked by remember { mutableStateOf(false) }   // Add expense pressed inside a Debit/Cash card: no card picker
     var showDebitDialog by remember { mutableStateOf(false) }
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
     var importDebitMode by remember { mutableStateOf(false) }
@@ -377,7 +378,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         bottomBar = {
             androidx.compose.material3.NavigationBar {
-                listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Insights" to "\uD83D\uDCCA", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
                         selected = tab == i, onClick = { tab = i; if (i != 1) { showCal = false; showArchive = false } },
                         icon = { Text(icon) }, label = { Text(label, maxLines = 1) }
@@ -477,8 +478,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
-                    2 -> StatsDialog(cards, spendPurchases, expenses) {}
-                    3 -> PlanPage(
+                    2 -> PlanPage(
                         purchases = spendPurchases, expenses = expenses, summaries = summaries, recurring = recurringList, income = incomeList,
                         onSaveRecurring = { vm.saveRecurring(it) }, onDeleteRecurring = { vm.deleteRecurring(it) },
                         onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
@@ -543,7 +543,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditTransfer = { transferTarget = Triple(it, null, 0) },
                     onEdit = { editingDebit = it; showDebitDialog = true },
                     onOpenExpense = { expenseTarget = it to it.type },
-                    onAddExpense = { c -> expensePresetDebit = c.id; expenseTarget = null to "DEBIT" },
+                    onAddExpense = { c -> expensePresetDebit = c.id; expenseLocked = true; expenseTarget = null to "DEBIT" },
                     onAddDeposit = { depositTarget = it to null },
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
@@ -555,7 +555,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 CashPage(
                     expenses = expenses, transfers = transfers, start = cashStart, credits = cards, debits = debitCards,
                     onSetBalance = { v, cur -> vm.setCashBalance(v, cur) },
-                    onAddExpense = { expenseTarget = null to "CASH" },
+                    onAddExpense = { expenseLocked = true; expenseTarget = null to "CASH" },
                     onDeposit = { transferTarget = Triple(null, null, 1) },
                     onOpenExpense = { expenseTarget = it to it.type },
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
@@ -846,9 +846,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
         )
     }
+    LaunchedEffect(expenseTarget) { if (expenseTarget == null) expenseLocked = false }
     expenseTarget?.let { (e, type) ->
         ExpenseDialog(
-            initial = e, defaultType = type, presetDebitId = expensePresetDebit, debitCards = debitCards,
+            initial = e, defaultType = type, presetDebitId = expensePresetDebit, debitCards = debitCards, lockType = expenseLocked && e == null,
             sourceText = smsSourceText, sourceLoading = smsSourceLoading,
             onArchive = if (e != null) ({ vm.saveExpense(e.copy(archived = !e.archived)); expenseTarget = null; expensePresetDebit = null }) else null,
             onDismiss = { expenseTarget = null; expensePresetDebit = null },
