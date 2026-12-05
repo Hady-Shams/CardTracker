@@ -44,6 +44,9 @@ object Upcoming {
     /** This week = overdue or due within the next 7 days (today included). */
     fun isThisWeek(i: UpcomingItem, today: LocalDate) = !i.date.isAfter(today.plusDays(6))
 
+    /** This month = after this week, up to the end of the current month. */
+    fun isThisMonth(i: UpcomingItem, today: LocalDate) = !isThisWeek(i, today) && !i.date.isAfter(java.time.YearMonth.from(today).atEndOfMonth())
+
     fun weekTotal(items: List<UpcomingItem>, today: LocalDate) = items.filter { isThisWeek(it, today) }.sumOf { it.amount }
 }
 
@@ -89,8 +92,10 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
                     TextButton(onClick = onClose) { Text("Close") }
                 }
                 val week = items.filter { Upcoming.isThisWeek(it, today) }
-                val later = items.filter { !Upcoming.isThisWeek(it, today) }
-                Section("This week", week, today)
+                val month = items.filter { Upcoming.isThisMonth(it, today) }
+                val later = items.filter { !Upcoming.isThisWeek(it, today) && !Upcoming.isThisMonth(it, today) }
+                Section("This Week", week, today)
+                Section("This Month", month, today)
                 Section("Later (next ${Upcoming.HORIZON_DAYS} days)", later, today)
                 Text("Credit bills are the unpaid amounts per card and pay date. Recurring payments come from the Plan page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

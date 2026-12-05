@@ -25,4 +25,14 @@ class UpcomingTest {
         assertTrue(Upcoming.list(listOf(card), emptyList(), emptyList(), today).isEmpty())
         assertEquals(0.0, Upcoming.weekTotal(emptyList(), today), 0.0)
     }
+
+    @Test fun threeSectionsDoNotOverlap() {
+        val mk = { d: String -> UpcomingItem(LocalDate.parse(d), "x", 1.0, true) }
+        val items = listOf(mk("2026-12-04"), mk("2026-12-05"), mk("2026-12-11"), mk("2026-12-12"), mk("2026-12-31"), mk("2027-01-01"), mk("2027-02-20"))
+        val w = items.filter { Upcoming.isThisWeek(it, today) }
+        val m = items.filter { Upcoming.isThisMonth(it, today) }
+        val l = items.filter { !Upcoming.isThisWeek(it, today) && !Upcoming.isThisMonth(it, today) }
+        assertEquals(3, w.size); assertEquals(2, m.size); assertEquals(2, l.size)
+        assertEquals(items.size, w.size + m.size + l.size)
+    }
 }
