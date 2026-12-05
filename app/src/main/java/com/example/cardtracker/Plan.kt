@@ -67,7 +67,7 @@ fun monthCategorySpend(purchases: List<Purchase>, expenses: List<Expense>, ym: Y
 }
 
 private val C_RED = Color(0xFFE53935)
-private fun whole(v: Double) = money(v)
+private fun whole(v: Double) = if (UiState.hideAmounts) "\u2022\u2022\u2022" else money(v)
 
 @Composable
 private fun Tile(color: Color, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
@@ -99,7 +99,10 @@ fun PlanPage(
     var sub by remember { mutableStateOf(0) }
     val primary = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            EyeButton()
+        }
         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
             listOf("Budgets", "Recurring").forEachIndexed { i, l ->
                 Box(
@@ -247,7 +250,7 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Remind me before", fontWeight = FontWeight.SemiBold)
-                Text("Notification at 9:00 the day before", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Notification the day before, at ${Prefs.reminderTimeText(ctx)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = remind, onCheckedChange = { remind = it; Prefs.setRecurRemind(ctx, it); Reminders.schedule(ctx) })
         }
@@ -298,7 +301,7 @@ private fun SpentGroup(title: String, total: Double, indent: Int, big: Boolean, 
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text((if (open) "\u25BE " else "\u25B8 ") + title, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        Text(money(total).substringBefore('.'), fontWeight = FontWeight.Bold)
+        Text(amtShort(total), fontWeight = FontWeight.Bold)
     }
     if (open) content()
 }
@@ -314,7 +317,7 @@ private fun SpentDays(lines: List<SpentLine>, fmt: java.time.format.DateTimeForm
                         Text(l.title)
                         Text(if (creditStyle) "Pay date ${l.date} \u2022 ${l.sub}" else "${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(money(l.amount))
+                    Text(amt(l.amount))
                 }
             }
         }

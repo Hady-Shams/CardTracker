@@ -74,7 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private fun num(v: Double) = String.format(java.util.Locale.US, "%.2f", v)
-private fun whole(v: Double) = money(v)
+private fun whole(v: Double) = amt(v)
 
 val DEBIT_COLORS = listOf(0xFF2F7BFF.toInt(), 0xFFF26B3A.toInt(), 0xFF4CC9A0.toInt(), 0xFFF7B731.toInt(), 0xFFB39DDB.toInt())
 val CREDIT_GRADS = listOf(0xFF6D5CFF, 0xFF00C2A8, 0xFF8A5CFF, 0xFF0E7A8C)

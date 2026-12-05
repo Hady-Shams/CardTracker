@@ -411,7 +411,7 @@ fun SettingsDialog(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Payment reminders", style = MaterialTheme.typography.titleMedium)
-                Text("Notification 3 days, 1 day and on the day of each card's due date (around 9 AM).", style = MaterialTheme.typography.bodySmall)
+                Text("Notification before each card's due date, at the time below.", style = MaterialTheme.typography.bodySmall)
             }
             Switch(reminders, { on ->
                 if (!on) { Prefs.setReminders(ctx, false); reminders = false; Reminders.schedule(ctx) }
@@ -421,6 +421,27 @@ fun SettingsDialog(
                 else { Prefs.setReminders(ctx, true); reminders = true; Reminders.schedule(ctx) }
             })
         }
+        var daysText by remember { mutableStateOf(Prefs.reminderDays(ctx).let { if (it < 0) "" else it.toString() }) }
+        var timeText by remember { mutableStateOf(Prefs.reminderTimeText(ctx)) }
+        var pickTime by remember { mutableStateOf(false) }
+        if (pickTime) ReminderTimeDialog(Prefs.reminderHour(ctx), Prefs.reminderMinute(ctx), { pickTime = false }) { h, m ->
+            Prefs.setReminderTime(ctx, h, m); timeText = Prefs.reminderTimeText(ctx); pickTime = false; Reminders.schedule(ctx)
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = daysText,
+                onValueChange = {
+                    val t = it.filter { ch -> ch.isDigit() }.take(3)
+                    daysText = t
+                    Prefs.setReminderDays(ctx, t.toIntOrNull() ?: -1)
+                },
+                modifier = Modifier.weight(1f), singleLine = true,
+                label = { Text("Days before due date") }, placeholder = { Text("3, 1, 0") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+            OutlinedButton(onClick = { pickTime = true }) { Text(timeText) }
+        }
+        Text("Leave the days empty to keep the old reminders (3 days, 1 day and the day itself). Type a number for one reminder that many days before the due date (0 = the day itself). The time applies to card and recurring reminders.", style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -555,4 +576,18 @@ fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
         }
     }
     Text("Top merchant, average and busiest day are for ${mn(ym)} (the latest picked month).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ReminderTimeDialog(hour: Int, minute: Int, onDismiss: () -> Unit, onPick: (Int, Int) -> Unit) {
+    val st = androidx.compose.material3.rememberTimePickerState(initialHour = hour, initialMinute = minute, is24Hour = false)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Reminder time") },
+        text = { androidx.compose.material3.TimePicker(state = st) },
+        confirmButton = { TextButton(onClick = { onPick(st.hour, st.minute) }) { Text("OK") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

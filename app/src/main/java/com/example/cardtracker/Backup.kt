@@ -63,7 +63,7 @@ object Backup {
 
     fun parse(text: String): Data {
         val root = JSONObject(text)
-        require(root.optString("app") == "CardTracker") { "Not a Card Tracker backup" }
+        require(root.optString("app") == "CardTracker") { "Not an Expenses Tracker backup" }
         val cards = (0 until root.getJSONArray("cards").length()).map { i ->
             val o = root.getJSONArray("cards").getJSONObject(i)
             Card(

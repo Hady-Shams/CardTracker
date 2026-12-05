@@ -122,6 +122,11 @@ class MainActivity : ComponentActivity() {
         if (intent.getBooleanExtra("openAddExpense", false)) pendingAddExpense = true
     }
 
+    override fun onResume() {
+        super.onResume()
+        UiState.hideAmounts = Prefs.hideAmounts(this)   // the widget can change it while the app is in the background
+    }
+
     override fun onStop() {
         super.onStop()
         if (!suppress) unlocked = false
@@ -379,7 +384,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         bottomBar = {
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().height(46.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
                     listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                         val sel = tab == i
                         Column(
@@ -389,7 +394,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             Box(
                                 Modifier.background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp))
                                     .padding(horizontal = 14.dp, vertical = 1.dp)
-                            ) { Text(icon, fontSize = 16.sp) }
+                            ) { Text(icon, fontSize = 16.sp, lineHeight = 18.sp) }
+                            Spacer(Modifier.height(2.dp))
                             Text(label, fontSize = 9.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
@@ -402,10 +408,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
                     var topMenu by remember { mutableStateOf(false) }
-                    TextButton(onClick = {
-                        UiState.hideAmounts = !UiState.hideAmounts
-                        Prefs.setHideAmounts(ctx, UiState.hideAmounts)
-                    }) { Text(if (UiState.hideAmounts) "Show amounts" else "Hide amounts", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+                    EyeButton()
                     if (cardsMode == 0) TextButton(onClick = { showCal = !showCal }) { Text(if (showCal) "Cards" else "Calendar", fontWeight = FontWeight.Bold, fontSize = 14.sp) }
                     Box {
                         TextButton(onClick = { topMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
@@ -485,7 +488,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onExportCsv = { m ->
                             csvMonth = m
                             MainActivity.suppress = true
-                            csvLauncher.launch("CardTracker-sheet-$m.csv")
+                            csvLauncher.launch("Expenses-Tracker-sheet-$m.csv")
                         }
                     )
                     10 -> CalendarDialog(cards, purchases) {}
@@ -500,7 +503,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onBudgetSaved = { budget = Prefs.budget(ctx) },
                         onExport = {
                             MainActivity.suppress = true
-                            exportLauncher.launch("CardTracker-backup-${LocalDate.now()}.json")
+                            exportLauncher.launch("Expenses-Tracker-backup-${LocalDate.now()}.json")
                         },
                         onRestorePicked = {
                             MainActivity.suppress = true
@@ -509,7 +512,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onExportCsv = {
                             csvMonth = null
                             MainActivity.suppress = true
-                            csvLauncher.launch("CardTracker-sheet.csv")
+                            csvLauncher.launch("Expenses-Tracker-sheet.csv")
                         },
                         onLockChanged = onLockChanged,
                         onThemeChanged = onThemeChanged,

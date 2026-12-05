@@ -39,6 +39,14 @@ object Prefs {
     fun setHdrCustom(c: Context, key: String, v: Int) = p(c).edit().putInt("hdrCustom_" + key, v).apply()
     fun reminders(c: Context): Boolean = p(c).getBoolean("reminders", false)
     fun setReminders(c: Context, v: Boolean) = p(c).edit().putBoolean("reminders", v).apply()
+    /** Days before the due date for the one card reminder. -1 = not set: the old 3, 1 and 0 days. */
+    fun reminderDays(c: Context): Int = p(c).getInt("reminderDays", -1)
+    fun setReminderDays(c: Context, v: Int) = p(c).edit().putInt("reminderDays", v).apply()
+    fun reminderHour(c: Context): Int = p(c).getInt("reminderHour", 9)
+    fun reminderMinute(c: Context): Int = p(c).getInt("reminderMinute", 0)
+    fun setReminderTime(c: Context, h: Int, m: Int) = p(c).edit().putInt("reminderHour", h).putInt("reminderMinute", m).apply()
+    fun reminderTimeText(c: Context): String =
+        java.time.LocalTime.of(reminderHour(c), reminderMinute(c)).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH))
     fun shopGroups(c: Context): Map<String, String> {
         val j = p(c).getString("shopGroups", null) ?: return emptyMap()
         return try {
@@ -135,11 +143,11 @@ object Reminders {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    /** Schedules the next check at about 9:00 tomorrow or today (whichever is next). */
+    /** Schedules the next check at the chosen reminder time (default 9:00), today or tomorrow, whichever is next. */
     fun schedule(c: Context) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         if (!Prefs.reminders(c) && !Prefs.recurRemind(c)) { am.cancel(pending(c)); return }
-        var at = LocalDateTime.now().withHour(9).withMinute(0).withSecond(0).withNano(0)
+        var at = LocalDateTime.now().withHour(Prefs.reminderHour(c)).withMinute(Prefs.reminderMinute(c)).withSecond(0).withNano(0)
         if (!at.isAfter(LocalDateTime.now())) at = at.plusDays(1)
         val ms = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, ms, pending(c))
@@ -195,7 +203,9 @@ class ReminderReceiver : BroadcastReceiver() {
             val s = Calculator.summarize(card, purchases, today)
             val d = s.dueDate ?: continue
             val days = ChronoUnit.DAYS.between(today, d)
-            if (days != 3L && days != 1L && days != 0L) continue
+            val chosen = Prefs.reminderDays(c)
+            if (chosen >= 0) { if (days != chosen.toLong()) continue }
+            else if (days != 3L && days != 1L && days != 0L) continue
             val whenText = if (days == 0L) "today" else "in $days day" + if (days > 1) "s" else ""
             val open = PendingIntent.getActivity(
                 c, card.id, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
@@ -220,6 +230,19 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 class DueWidget : AppWidgetProvider() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_TOGGLE_EYE) {
+            val pr = goAsync()
+            Thread {
+                try {
+                    Prefs.setHideAmounts(context, !Prefs.hideAmounts(context))
+                    val m = AppWidgetManager.getInstance(context)
+                    update(context, m, m.getAppWidgetIds(ComponentName(context, DueWidget::class.java)))
+                } catch (_: Exception) {} finally { pr.finish() }
+            }.start()
+        } else super.onReceive(context, intent)
+    }
+
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val pr = goAsync()
         Thread {
@@ -228,6 +251,8 @@ class DueWidget : AppWidgetProvider() {
     }
 
     companion object {
+        const val ACTION_TOGGLE_EYE = "com.example.cardtracker.TOGGLE_EYE"
+
         fun refresh(c: Context) {
             val m = AppWidgetManager.getInstance(c)
             val ids = m.getAppWidgetIds(ComponentName(c, DueWidget::class.java))
@@ -240,39 +265,37 @@ class DueWidget : AppWidgetProvider() {
             val cards = runBlocking { db.cardDao().all() }
             val purchases = runBlocking { db.purchaseDao().allActive() }
             val today = LocalDate.now()
-            val next = cards.map { Calculator.summarize(it, purchases, today) }
-                .filter { it.dueDate != null }.minByOrNull { it.dueDate!! }
+            val hidden = Prefs.hideAmounts(c)
+            val dots = "\u2022\u2022\u2022"
             // Safe to spend this month (same logic as the in-app card).
             val safeText = try {
                 val expenses = runBlocking { db.expenseDao().all() }.filter { it.deletedAt == null }
                 val recurring = runBlocking { db.recurringDao().all() }
                 val income = runBlocking { db.incomeDao().all() }
                 val sr = SafeToSpend.compute(cards, purchases, expenses, recurring, income, today)
-                if (sr.income > 0) "Safe to spend: " + money(sr.safe).substringBefore('.') else ""
-            } catch (_: Exception) { "" }
-            val open = PendingIntent.getActivity(c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+                if (hidden) dots else if (sr.income > 0) money(sr.safe).substringBefore('.') else "-"
+            } catch (_: Exception) { "-" }
+            // Upcoming: the This Month total (same section as the Upcoming page).
+            val upText = try {
+                val recurring = runBlocking { db.recurringDao().all() }
+                val total = Upcoming.list(cards, purchases, recurring, today).filter { Upcoming.isThisMonth(it, today) }.sumOf { it.amount }
+                if (hidden) dots else money(total)
+            } catch (_: Exception) { "-" }
             val addExpense = PendingIntent.getActivity(
                 c, 99, Intent(c, MainActivity::class.java).putExtra("openAddExpense", true),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val toggle = PendingIntent.getBroadcast(
+                c, 98, Intent(c, DueWidget::class.java).setAction(ACTION_TOGGLE_EYE),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             for (id in ids) {
                 val v = RemoteViews(c.packageName, R.layout.widget_due)
-                if (next == null) {
-                    v.setTextViewText(R.id.w_title, "Expenses Tracker")
-                    v.setTextViewText(R.id.w_amount, "Nothing due")
-                    v.setTextViewText(R.id.w_sub, safeText)
-                } else {
-                    val days = ChronoUnit.DAYS.between(today, next.dueDate)
-                    v.setTextViewText(R.id.w_title, "Next payment: " + next.card.label)
-                    v.setTextViewText(R.id.w_amount, money(next.dueAmount))
-                    v.setTextViewText(
-                        R.id.w_sub,
-                        "by ${next.dueDate}  (" + (if (days < 0) "overdue ${-days}d" else if (days == 0L) "today" else "$days days") + ")" +
-                            if (safeText.isNotEmpty()) "\n$safeText" else ""
-                    )
-                }
-                v.setOnClickPendingIntent(R.id.w_root, open)
+                v.setTextViewText(R.id.w_safe, safeText)
+                v.setTextViewText(R.id.w_up, upText)
+                v.setImageViewResource(R.id.w_eye, if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye_open)
                 v.setOnClickPendingIntent(R.id.w_add, addExpense)
+                v.setOnClickPendingIntent(R.id.w_eye, toggle)
                 m.updateAppWidget(id, v)
             }
         }

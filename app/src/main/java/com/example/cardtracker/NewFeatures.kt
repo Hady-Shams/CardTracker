@@ -1,5 +1,23 @@
 package com.example.cardtracker
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +27,37 @@ import java.time.YearMonth
 /** Shared UI state for the "hide amounts" privacy mode (Prefs-persisted, see Prefs.hideAmounts). */
 object UiState {
     var hideAmounts by mutableStateOf(false)
+}
+
+/** Vector eye: open when amounts are shown, with a diagonal slash when hidden. */
+@Composable
+fun EyeIcon(hidden: Boolean, tint: Color, sizeDp: Int = 22) {
+    Canvas(Modifier.size(sizeDp.dp)) {
+        val w = size.width; val h = size.height
+        val st = Stroke(width = w * 2.2f / 24f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            moveTo(0.06f * w, 0.5f * h)
+            cubicTo(0.25f * w, 0.2f * h, 0.75f * w, 0.2f * h, 0.94f * w, 0.5f * h)
+            cubicTo(0.75f * w, 0.8f * h, 0.25f * w, 0.8f * h, 0.06f * w, 0.5f * h)
+        }
+        drawPath(p, tint, style = st)
+        drawCircle(tint, radius = 0.125f * w, center = Offset(0.5f * w, 0.5f * h), style = st)
+        if (hidden) drawLine(tint, Offset(0.16f * w, 0.14f * h), Offset(0.84f * w, 0.86f * h), strokeWidth = st.width, cap = StrokeCap.Round)
+    }
+}
+
+/** The shared hide/show amounts button (one setting for the whole app and the widget). */
+@Composable
+fun EyeButton(tint: Color = MaterialTheme.colorScheme.onSurface) {
+    val ctx = LocalContext.current
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).clickable {
+            UiState.hideAmounts = !UiState.hideAmounts
+            Prefs.setHideAmounts(ctx, UiState.hideAmounts)
+            DueWidget.refresh(ctx)
+        },
+        contentAlignment = Alignment.Center
+    ) { EyeIcon(UiState.hideAmounts, tint) }
 }
 
 /** Amount formatting that respects hide-amounts mode. Use in the main totals / list rows. */

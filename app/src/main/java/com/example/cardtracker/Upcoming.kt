@@ -61,22 +61,19 @@ private fun dayText(d: LocalDate, today: LocalDate): String = when {
     else -> d.toString()
 }
 
-/** Home card under Safe to Spend: this week's total and the next two payments. Tap opens the full page. */
+/** Home card under Safe to Spend: the This Month total. Tap opens the full page. */
 @Composable
 fun UpcomingCard(items: List<UpcomingItem>, today: LocalDate, onClick: () -> Unit) {
+    val monthTotal = items.filter { Upcoming.isThisMonth(it, today) }.sumOf { it.amount }
     Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(26.dp))
             .clickable { onClick() }.padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text("UPCOMING", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("This week  EGP ${money(Upcoming.weekTotal(items, today)).substringBefore('.')}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        if (items.isEmpty()) Text("Nothing due soon", style = MaterialTheme.typography.bodySmall)
-        items.take(2).forEach { i ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${dayText(i.date, today)}  ${i.label}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
-                Text(money(i.amount).substringBefore('.'), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("This Month", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(amt(monthTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         }
         Text("Tap to see all", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -116,7 +113,7 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-        Text(money(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
+        Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
     }
     if (open) {
         if (list.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
@@ -126,7 +123,7 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate) {
                     Text(i.label, fontWeight = FontWeight.SemiBold)
                     Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(money(i.amount), fontWeight = FontWeight.Bold)
+                Text(amt(i.amount), fontWeight = FontWeight.Bold)
             }
         }
     }

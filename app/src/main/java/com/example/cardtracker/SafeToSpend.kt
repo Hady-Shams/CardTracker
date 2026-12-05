@@ -82,7 +82,7 @@ object SpentBreakdown {
     }
 }
 
-private fun w(v: Double) = money(v).substringBefore('.')
+private fun w(v: Double) = amtShort(v)
 
 @Composable
 fun SafeToSpendCard(r: SafeResult, month: String, onClick: () -> Unit) {
@@ -100,7 +100,7 @@ fun SafeToSpendCard(r: SafeResult, month: String, onClick: () -> Unit) {
             Text("Add this month's income", color = ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("Tap here to add it", color = ink.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
         } else {
-            Text("EGP ${money(r.safe).substringBefore('.')}", color = ink, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            Text("EGP ${amtShort(r.safe)}", color = ink, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
             Text("Debit + Cash this month: ${w(r.debitCash)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
             Text("Credit bills due this month: ${w(r.creditDue)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
             Text("Income ${w(r.income)}   Recurring still due ${w(r.recurring)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)

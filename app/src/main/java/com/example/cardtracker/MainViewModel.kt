@@ -550,7 +550,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val data = withContext(Dispatchers.IO) {
                 val text = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
-                if (!text.trimStart().startsWith("{")) throw IllegalArgumentException("This file is not a Card Tracker backup. Choose the .json file the app exported (CardTracker-backup-<date>.json).")
+                if (!text.trimStart().startsWith("{")) throw IllegalArgumentException("This file is not an Expenses Tracker backup. Choose the .json file the app exported (Expenses-Tracker-backup-<date>.json).")
                 Backup.parse(text)
             }
             withContext(Dispatchers.IO) {
