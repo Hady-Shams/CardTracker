@@ -305,6 +305,38 @@ fun SafeDetailContent(
     val daysLeft = (ym.lengthOfMonth() - today.dayOfMonth).coerceAtLeast(1)
     var edit by remember { mutableStateOf<Income?>(null) }
     var adding by remember { mutableStateOf(false) }
+    var showSpent by remember { mutableStateOf(false) }
+    if (showSpent) {
+        val (dcLines, crLines) = SpentBreakdown.lines(summaries.map { it.card }, allPurchases, expenses, today)
+        AlertDialog(
+            onDismissRequest = { showSpent = false },
+            title = { Text("Spent this month") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Debit and cash expenses: ${whole(sr.debitCash)}", fontWeight = FontWeight.Bold)
+                    if (dcLines.isEmpty()) Text("None this month.", style = MaterialTheme.typography.bodySmall)
+                    dcLines.forEach { l ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) { Text(l.title); Text("${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text(money(l.amount))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Credit bills due this month: ${whole(sr.creditDue)}", fontWeight = FontWeight.Bold)
+                    if (crLines.isEmpty()) Text("None this month.", style = MaterialTheme.typography.bodySmall)
+                    crLines.forEach { l ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column(Modifier.weight(1f)) { Text(l.title); Text("Pay date ${l.date} \u2022 ${l.sub}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text(money(l.amount))
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text("Total spent: ${whole(spent)}", fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showSpent = false }) { Text("Close") } }
+        )
+    }
 
     Tile(C_CASH) {
         val ink = Color(0xFF0F3D30)
@@ -322,12 +354,12 @@ fun SafeDetailContent(
             LinearProgressIndicator(progress = { (totalIncome / top).toFloat() }, modifier = Modifier.weight(1f).height(12.dp), color = C_CASH, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         }
         Text(whole(totalIncome), Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable { showSpent = true }, verticalAlignment = Alignment.CenterVertically) {
             Text("Spent", Modifier.width(64.dp), style = MaterialTheme.typography.bodySmall)
             LinearProgressIndicator(progress = { (spent / top).toFloat() }, modifier = Modifier.weight(1f).height(12.dp), color = MaterialTheme.colorScheme.primary, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
         }
         Text(whole(spent), Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.End)
-        Text("Spent = debit + cash ${whole(sr.debitCash)} + credit bills due this month ${whole(sr.creditDue)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Spent = debit + cash ${whole(sr.debitCash)} + credit bills due this month ${whole(sr.creditDue)}  (tap to see items)", Modifier.clickable { showSpent = true }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
         if (sr.dueLater > 0) Text("Credit due later: ${whole(sr.dueLater)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Text("Income this month", fontWeight = FontWeight.Bold)

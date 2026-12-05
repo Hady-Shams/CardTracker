@@ -1,6 +1,8 @@
 package com.example.cardtracker
 
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.content.Intent
@@ -377,7 +379,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
 
     Scaffold(
         bottomBar = {
-            androidx.compose.material3.NavigationBar {
+            androidx.compose.material3.NavigationBar(
+                modifier = Modifier.height(64.dp + androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+            ) {
                 listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                     NavigationBarItem(
                         selected = tab == i, onClick = { tab = i; if (i != 1) { showCal = false; showArchive = false } },
@@ -961,7 +965,7 @@ fun CreditTransactionsCard(
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}
 ) {
     val acc = accent ?: MaterialTheme.colorScheme.primary
-    M3Card(Modifier.fillMaxWidth()) {
+    M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             var txMenu by remember { mutableStateOf(false) }
             var showMonths by remember { mutableStateOf(false) }

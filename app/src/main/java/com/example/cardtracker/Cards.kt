@@ -570,8 +570,19 @@ fun DebitPage(
                             key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
                             onArchive = { onLineAction('T', t.id, "archive") }, onTrash = { onLineAction('T', t.id, "trash") }) { onEditTransfer(t) })
                     }
+                    var debitQuery by remember { mutableStateOf("") }
+                    OutlinedTextField(
+                        value = debitQuery, onValueChange = { debitQuery = it },
+                        modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text("Search this card's transactions") }
+                    )
+                    val dq = debitQuery.trim().lowercase()
+                    val shownLines = if (dq.isBlank()) all else all.filter {
+                        it.name.lowercase().contains(dq) || it.amountText.replace(",", "").contains(dq) || money(it.amountNum).contains(dq)
+                    }
                     if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    MonthGrouped(all, sortNewest, onRank, accent = when (headerModeOf(c.id)) { 1 -> null; 2 -> Color(headerCustomOf(c.id)); else -> Color(c.color) }, onGroupArchived = onGroupArchived)
+                    else if (shownLines.isEmpty()) Text("Nothing matches this search", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerModeOf(c.id)) { 1 -> null; 2 -> Color(headerCustomOf(c.id)); else -> Color(c.color) }, onGroupArchived = onGroupArchived)
                 }
             }
         }
