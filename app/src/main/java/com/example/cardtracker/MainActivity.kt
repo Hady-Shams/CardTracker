@@ -384,19 +384,20 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         bottomBar = {
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().height(50.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                     listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                         val sel = tab == i
                         Column(
                             Modifier.weight(1f).fillMaxHeight().clickable { tab = i; if (i != 1) { showCal = false; showArchive = false } },
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top
                         ) {
+                            Spacer(Modifier.height(9.5.dp))
                             Box(
                                 Modifier.background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp))
                                     .padding(horizontal = 14.dp, vertical = 1.dp)
                             ) { Text(icon, fontSize = 16.sp, lineHeight = 18.sp) }
                             Spacer(Modifier.height(2.dp))
-                            Text(label, fontSize = 9.sp, maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                            Text(label, fontSize = 9.sp, lineHeight = 11.sp, style = androidx.compose.ui.text.TextStyle(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)), maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }

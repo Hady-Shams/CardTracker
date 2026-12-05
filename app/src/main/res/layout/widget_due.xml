@@ -29,11 +29,11 @@
             android:text="UPCOMING THIS MONTH" android:textColor="#8A7F75" android:textSize="10sp" android:textStyle="bold" android:maxLines="1" />
         <TextView android:id="@+id/w_up" android:layout_width="wrap_content" android:layout_height="wrap_content"
             android:text="-" android:textColor="#2B2118" android:textSize="20sp" android:textStyle="bold" android:maxLines="1" />
-        <View android:layout_width="match_parent" android:layout_height="1dp"
+        <FrameLayout android:layout_width="match_parent" android:layout_height="1dp"
             android:layout_marginTop="6dp" android:layout_marginBottom="6dp" android:background="#E4D9CD" />
         <TextView android:id="@+id/w_add" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:background="@drawable/widget_btn_bg" android:gravity="center"
-            android:paddingVertical="6dp" android:text="+ Add Expense"
+            android:paddingTop="6dp" android:paddingBottom="6dp" android:text="+ Add Expense"
             android:textColor="#1B1008" android:textSize="12sp" android:textStyle="bold" android:maxLines="1" />
     </LinearLayout>
 </LinearLayout>
