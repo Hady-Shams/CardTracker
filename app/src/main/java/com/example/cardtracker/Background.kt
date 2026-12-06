@@ -80,6 +80,9 @@ object Prefs {
     }
     fun setRules(c: Context, m: Map<String, String>) =
         p(c).edit().putString("rules", org.json.JSONObject(m).toString()).apply()
+    /** Merge history of the merchant rules, as JSON. Nothing recorded before 10.6.0, so older merges are not listed. */
+    fun ruleMerges(c: Context): String = p(c).getString("ruleMerges", null) ?: "[]"
+    fun setRuleMerges(c: Context, json: String) = p(c).edit().putString("ruleMerges", json).apply()
     fun categoryFor(c: Context, merchant: String): String = rules(c)[ruleKey(merchant)] ?: "Other"
     fun budgets(c: Context): Map<String, Double> {
         val j = p(c).getString("catBudgets", null) ?: return emptyMap()
@@ -290,6 +293,10 @@ class DueWidget : AppWidgetProvider() {
                 c, 99, Intent(c, MainActivity::class.java).putExtra("openAddExpense", true),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            val openApp = PendingIntent.getActivity(
+                c, 97, Intent(c, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             val toggle = PendingIntent.getBroadcast(
                 c, 98, Intent(c, DueWidget::class.java).setAction(ACTION_TOGGLE_EYE),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -303,6 +310,7 @@ class DueWidget : AppWidgetProvider() {
                 v.setImageViewResource(R.id.w_eye, if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye_open)
                 v.setOnClickPendingIntent(R.id.w_add, addExpense)
                 v.setOnClickPendingIntent(R.id.w_eye, toggle)
+                v.setOnClickPendingIntent(R.id.w_root, openApp)
                 m.updateAppWidget(id, v)
             }
         }

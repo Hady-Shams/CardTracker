@@ -44,6 +44,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val deposits: StateFlow<List<DebitDeposit>> = db.debitDao().observeDeposits()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val investAccounts: StateFlow<List<InvestAccount>> = db.investDao().observeAccounts()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val investEntries: StateFlow<List<InvestEntry>> = db.investDao().observeEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun saveInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
+        if (a.id == 0) db.investDao().insertAccount(a.copy(sortOrder = (db.investDao().accounts().maxOfOrNull { it.sortOrder } ?: -1) + 1)) else db.investDao().updateAccount(a)
+    }
+    fun deleteInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
+        db.withTransaction { db.investDao().deleteEntriesOf(a.id); db.investDao().deleteAccount(a) }
+    }
+    fun saveInvestEntry(e: InvestEntry) = viewModelScope.launch(Dispatchers.IO) {
+        if (e.id == 0) db.investDao().insertEntry(e) else db.investDao().updateEntry(e)
+    }
+    fun deleteInvestEntry(e: InvestEntry) = viewModelScope.launch(Dispatchers.IO) { db.investDao().deleteEntry(e) }
+
+    fun exportInvestCsvTo(uri: Uri) = viewModelScope.launch {
+        try {
+            val csv = withContext(Dispatchers.IO) {
+                Analytics.buildInvestCsv(db.investDao().accounts(), db.investDao().entries(), db.transferDao().all(), db.cardDao().all(), db.debitDao().all())
+            }
+            withContext(Dispatchers.IO) {
+                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(csv.toByteArray()) }
+            }
+            message.value = "Investments sheet saved"
+        } catch (e: Exception) {
+            message.value = "Investments export failed: ${e.message}"
+        }
+    }
+
     val transfers: StateFlow<List<Transfer>> = db.transferDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -518,7 +548,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all(), db.investDao().accounts(), db.investDao().entries())
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -555,6 +585,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             withContext(Dispatchers.IO) {
                 db.withTransaction {
+                    db.investDao().deleteAllEntries()
+                    db.investDao().deleteAllAccounts()
                     db.transferDao().deleteAll()
                     db.expenseDao().deleteAll()
                     db.recurringDao().deleteAll()
@@ -571,6 +603,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     data.debitCards.forEach { db.debitDao().insert(it) }
                     data.deposits.forEach { db.debitDao().insertDeposit(it) }
                     data.transfers.forEach { db.transferDao().insert(it) }
+                    data.investAccounts.forEach { db.investDao().insertAccount(it) }
+                    data.investEntries.forEach { db.investDao().insertEntry(it) }
                     if (data.deletedSmsKeys.isNotEmpty()) db.deletedSmsDao().addAll(data.deletedSmsKeys.map { DeletedSmsKey(it) })
                 }
                 Photos.importAll(getApplication(), data.photos)

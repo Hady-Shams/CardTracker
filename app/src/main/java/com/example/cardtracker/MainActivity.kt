@@ -2,6 +2,8 @@ package com.example.cardtracker
 
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.content.Intent
@@ -11,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -133,8 +136,18 @@ class MainActivity : ComponentActivity() {
         DueWidget.refresh(this)
     }
 
+    /** Status and navigation bar icon colour follow the app's own dark toggle, not the system theme. */
+    private fun applyBarIcons(dark: Boolean) {
+        val ic = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        ic.isAppearanceLightStatusBars = !dark
+        ic.isAppearanceLightNavigationBars = !dark
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+        applyBarIcons(Prefs.dark(this))
         if (intent?.getBooleanExtra("openAddExpense", false) == true) pendingAddExpense = true
         UiState.hideAmounts = Prefs.hideAmounts(this)
         Reminders.schedule(this)
@@ -150,7 +163,7 @@ class MainActivity : ComponentActivity() {
                         suppress = false
                     }
                     if (locked) LockScreen(onUnlocked = { unlocked = true; locked = false })
-                    else App(onLockChanged = { on -> unlocked = true; if (!on) locked = false }, onThemeChanged = { dark = it })
+                    else App(onLockChanged = { on -> unlocked = true; if (!on) locked = false }, onThemeChanged = { dark = it; applyBarIcons(it) })
                 }
             }
         }
@@ -183,6 +196,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val recurringList by vm.recurring.collectAsState()
     val incomeList by vm.income.collectAsState()
     val transfers by vm.transfers.collectAsState()
+    val investAccounts by vm.investAccounts.collectAsState()
+    val investEntries by vm.investEntries.collectAsState()
+    InvestNames.map = investAccounts.associate { "I:" + it.id to it.name }
+    var transferPresetTo by remember { mutableStateOf<String?>(null) }
     val cashStart by vm.cashStart.collectAsState()
     val spendPurchases = purchases.filter { !it.isTransfer }
     val flaggedList = purchases.filter { it.flagged }
@@ -255,6 +272,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         uri?.let { vm.exportTo(it) }
     }
     var csvMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
+    val investCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let { vm.exportInvestCsvTo(it) }
+    }
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let { vm.exportCsvTo(it, csvMonth) }
     }
@@ -382,6 +402,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val archiveCount = archiveLines.size
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         bottomBar = {
             Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -444,6 +465,17 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     )
                     0 -> ExpensesPage(
                         cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
+                        investSlot = {
+                            InvestPage(
+                                investAccounts, investEntries, transfers,
+                                onSaveAccount = { vm.saveInvestAccount(it) }, onDeleteAccount = { vm.deleteInvestAccount(it) },
+                                onSaveEntry = { vm.saveInvestEntry(it) }, onDeleteEntry = { vm.deleteInvestEntry(it) },
+                                onTransferIn = { transferPresetTo = "I:" + it.id; transferTarget = Triple(null, null, 0) },
+                                onTransferOut = { transferPresetTo = null; transferTarget = Triple(null, "I:" + it.id, 0) },
+                                onEditTransfer = { transferPresetTo = null; transferTarget = Triple(it, null, 0) },
+                                toast = { vm.message.value = it }
+                            )
+                        },
                         onAdd = { expenseTarget = null to it },
                         onEditExpense = { expenseTarget = it to it.type },
                         onEditPurchase = { c, p -> purchaseTarget = c to p },
@@ -509,6 +541,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onRestorePicked = {
                             MainActivity.suppress = true
                             restoreLauncher.launch(arrayOf("*/*"))
+                        },
+                        onExportInvestCsv = {
+                            MainActivity.suppress = true
+                            investCsvLauncher.launch("Expenses-Tracker-investments.csv")
                         },
                         onExportCsv = {
                             csvMonth = null
@@ -744,8 +780,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         )
     }
     transferTarget?.let { (t, preset, kind) ->
-        val done = { transferTarget = null }
-        if (kind == 0) TransferDialog(t, preset, cards, debitCards, onDismiss = done,
+        val done = { transferTarget = null; transferPresetTo = null }
+        if (kind == 0) TransferDialog(t, preset, cards, debitCards, invests = investAccounts, presetTo = transferPresetTo, onDismiss = done,
             onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null,
@@ -1554,7 +1590,7 @@ fun LockScreen(onUnlocked: () -> Unit) {
     }
     LaunchedEffect(Unit) { ask() }
     Column(
-        Modifier.fillMaxSize().padding(32.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(32.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {

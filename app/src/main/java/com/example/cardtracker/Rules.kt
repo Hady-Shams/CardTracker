@@ -5,8 +5,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -147,7 +157,7 @@ fun AppRulesPage(onOpenLearner: () -> Unit, onOpenMerchants: () -> Unit) {
     val nRules = SmsRules.load(ctx).size
     val nMerch = Prefs.rules(ctx).size
     RulesNavRow("Message Learner", "Teach the app what bank messages mean ($nRules taught)", onOpenLearner)
-    RulesNavRow("Learned Merchants ($nMerch)", "Merchant = category the app remembered", onOpenMerchants)
+    RulesNavRow("Merchants Categories ($nMerch)", "Merchant = category the app remembered", onOpenMerchants)
 }
 
 /** Message Learner page: teach a message; taught messages are grouped under their meaning, each group collapsed. */
@@ -202,45 +212,191 @@ fun MessageLearnerPage(toast: (String) -> Unit) {
     }
 }
 
-/** Learned Merchants page: merchant = category pairs the app remembered. Tap a row to edit it. */
+/** A recorded merge: names folded into [target] when the merge was made. */
+data class MergeMember(val name: String, val oldCategory: String)
+data class MergeRecord(val target: String, val date: String, val members: List<MergeMember>)
+
+private fun parseMerges(s: String): List<MergeRecord> = try {
+    val a = org.json.JSONArray(s)
+    (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        val ms = o.optJSONArray("members") ?: org.json.JSONArray()
+        MergeRecord(o.optString("target"), o.optString("date"),
+            (0 until ms.length()).map { j -> val m = ms.getJSONObject(j); MergeMember(m.optString("name"), m.optString("oldCategory")) })
+    }
+} catch (_: Exception) { emptyList() }
+
+private fun mergesJson(list: List<MergeRecord>): String {
+    val a = org.json.JSONArray()
+    list.forEach { r ->
+        a.put(org.json.JSONObject().apply {
+            put("target", r.target); put("date", r.date)
+            put("members", org.json.JSONArray().also { arr -> r.members.forEach { m -> arr.put(org.json.JSONObject().apply { put("name", m.name); put("oldCategory", m.oldCategory) }) } })
+        })
+    }
+    return a.toString()
+}
+
+private fun mergeDate(d: String): String = runCatching {
+    java.time.LocalDate.parse(d).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH))
+}.getOrDefault(d)
+
+private val MERGE_AMBER = Color(0xFFA96B00)
+
+/** Merchants Categories page: merchant = category pairs grouped by category, plus the merge history and the pie groups. */
 @Composable
 fun LearnedMerchantsPage() {
     val ctx = LocalContext.current
     var merchants by remember { mutableStateOf(Prefs.rules(ctx)) }
+    var merges by remember { mutableStateOf(parseMerges(Prefs.ruleMerges(ctx))) }
+    var groups by remember { mutableStateOf(Prefs.shopGroups(ctx)) }
     var editKey by remember { mutableStateOf<String?>(null) }
     var lastDeleted by remember { mutableStateOf<Pair<String, String>?>(null) }
     var merging by remember { mutableStateOf(false) }
+    var collapsed by remember { mutableStateOf(setOf<String>()) }
+    var note by remember { mutableStateOf<String?>(null) }
     val picked = remember { mutableStateListOf<String>() }
+
+    fun saveRules(m: Map<String, String>) { merchants = m; Prefs.setRules(ctx, m) }
+    fun saveMerges(l: List<MergeRecord>) { merges = l; Prefs.setRuleMerges(ctx, mergesJson(l)) }
+
     Text("When you change an item's category, the app remembers merchant = category and uses it for new items. Tap a merchant to edit it.", style = MaterialTheme.typography.bodySmall)
     Text("${merchants.size} learned", style = MaterialTheme.typography.titleSmall)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedButton(onClick = { merging = !merging; picked.clear() }) { Text(if (merging) "Done merging" else "Merge merchants") }
         if (merging) Button(enabled = picked.size >= 2, onClick = {
             val target = picked.first()
             val rest = picked.drop(1)
-            var m = merchants
-            rest.forEach { m = m - it }
-            merchants = m; Prefs.setRules(ctx, m); picked.clear(); merging = false
+            val removed = rest.mapNotNull { n -> merchants[n]?.let { MergeMember(n, it) } }
+            saveRules(merchants - rest.toSet())
+            if (removed.isNotEmpty()) saveMerges(merges + MergeRecord(target, java.time.LocalDate.now().toString(), removed))
+            note = "Merged ${removed.size} name${if (removed.size == 1) "" else "s"} into $target"
+            picked.clear(); merging = false
         }) { Text("Merge ${picked.size} into first picked") }
     }
-    if (merging) Text("Tick two or more names that are the same shop. They become the first ticked name (its category wins). This changes the learned rules; past items keep their category.", style = MaterialTheme.typography.bodySmall)
+    if (merging) Text("Tick two or more names that are the same shop. They become the first ticked name (its category wins). This changes the learned rules; past items keep their category. The merge is saved under Merged below, so you can undo it.", style = MaterialTheme.typography.bodySmall)
+    note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
     lastDeleted?.let { d ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Deleted: ${d.first}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            TextButton(onClick = { merchants = merchants + d; Prefs.setRules(ctx, merchants); lastDeleted = null }) { Text("Undo") }
+            TextButton(onClick = { saveRules(merchants + d); lastDeleted = null }) { Text("Undo") }
         }
     }
+
+    // ----- one section per category -----
     if (merchants.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
-    merchants.entries.sortedBy { it.key }.forEach { (k, v) ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            if (merging) Checkbox(checked = k in picked, onCheckedChange = { on -> if (on) picked.add(k) else picked.remove(k) })
-            Text("$k  ->  $v", Modifier.weight(1f).clickable { if (!merging) editKey = k })
-            if (!merging) {
-                TextButton(onClick = { editKey = k }) { Text("Edit") }
-                TextButton(onClick = { merchants = merchants - k; Prefs.setRules(ctx, merchants); lastDeleted = k to v }) { Text("Delete") }
+    merchants.entries.groupBy { it.value }.toSortedMap().forEach { (cat, rows) ->
+        val open = cat !in collapsed
+        Row(
+            Modifier.fillMaxWidth().clickable { collapsed = if (open) collapsed + cat else collapsed - cat }.padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(if (open) "\u25BE" else "\u25B8", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(cat, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            Box(Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp)) {
+                Text("${rows.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (open) rows.sortedBy { it.key }.forEach { (k, v) ->
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (merging) Checkbox(checked = k in picked, onCheckedChange = { on -> if (on) picked.add(k) else picked.remove(k) })
+                Column(
+                    Modifier.weight(1f).clickable {
+                        if (merging) { if (k in picked) picked.remove(k) else picked.add(k) } else editKey = k
+                    }
+                ) {
+                    Text(k, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(v, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!merging) {
+                    TextButton(onClick = { editKey = k }) { Text("Edit") }
+                    TextButton(onClick = { saveRules(merchants - k); lastDeleted = k to v; note = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
     }
+
+    // ----- merged -----
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("Merged", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text("undo is per merge", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (merges.isEmpty()) Text("No merges recorded yet. Merges made before this update were not recorded and cannot be undone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    merges.forEach { r ->
+        val pending = r.members.filter { merchants[it.name] == null || merchants[it.name] == it.oldCategory }
+        val kept = r.members.filter { merchants[it.name] != null && merchants[it.name] != it.oldCategory }
+        Column(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (pending.isNotEmpty()) {
+                    Text(pending.joinToString(", ") { it.name }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
+                    Text(" \u2192 ", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(r.target, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            }
+            Text("merged ${mergeDate(r.date)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (kept.isNotEmpty()) Text(
+                "kept: " + kept.joinToString(", ") { it.name + " (now " + (merchants[it.name] ?: "") + ")" },
+                style = MaterialTheme.typography.bodySmall, color = MERGE_AMBER, fontWeight = FontWeight.SemiBold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (pending.isNotEmpty()) OutlinedButton(onClick = {
+                    val m = merchants.toMutableMap()
+                    pending.forEach { m[it.name] = it.oldCategory }
+                    saveRules(m)
+                    val left = kept.toList()
+                    saveMerges(if (left.isEmpty()) merges.filter { it != r } else merges.map { if (it == r) it.copy(members = left) else it })
+                    note = "Undone: ${pending.size} name${if (pending.size == 1) "" else "s"} back" + (if (kept.isEmpty()) "" else ", ${kept.size} kept because it was re-taught")
+                }) { Text("Undo") }
+                if (kept.isNotEmpty()) OutlinedButton(onClick = {
+                    val m = merchants.toMutableMap()
+                    kept.forEach { m[it.name] = it.oldCategory }
+                    saveRules(m)
+                    saveMerges(if (pending.isEmpty()) merges.filter { it != r } else merges.map { if (it == r) it.copy(members = pending.toList()) else it })
+                    note = "Replaced ${kept.size} name${if (kept.size == 1) "" else "s"} with the old categories"
+                }) { Text("Replace anyway") }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+
+    // ----- groups (pie) -----
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("Groups (pie)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text("read-only, from the pie", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (groups.isEmpty()) Text("No pie groups yet. Group merchants in the pie on the Insights page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    groups.entries.groupBy { it.value }.toSortedMap().forEach { (g, rows) ->
+        Column(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(g, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                Box(Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp)) {
+                    Text("${rows.size} members", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text(rows.joinToString("  \u00B7  ") { it.key }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("grouping only, categories unchanged", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = {
+                val m = groups.toMutableMap()
+                rows.forEach { m.remove(it.key) }
+                groups = m; Prefs.setShopGroups(ctx, m)
+                note = "Ungrouped $g"
+            }) { Text("Ungroup") }
+        }
+        Spacer(Modifier.height(6.dp))
+    }
+
     editKey?.let { key ->
         var name by remember(key) { mutableStateOf(key) }
         var cat by remember(key) { mutableStateOf(merchants[key] ?: "") }
@@ -260,8 +416,7 @@ fun LearnedMerchantsPage() {
                 TextButton(onClick = {
                     val nk = Prefs.ruleKey(name)
                     if (nk.isNotBlank() && cat.isNotBlank()) {
-                        merchants = (merchants - key) + (nk to cat.trim())
-                        Prefs.setRules(ctx, merchants)
+                        saveRules((merchants - key) + (nk to cat.trim()))
                     }
                     editKey = null
                 }) { Text("Save") }

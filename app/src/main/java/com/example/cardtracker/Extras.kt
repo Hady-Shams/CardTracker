@@ -388,6 +388,7 @@ fun SettingsDialog(
     onExport: () -> Unit,
     onRestorePicked: () -> Unit,
     onExportCsv: () -> Unit = {},
+    onExportInvestCsv: () -> Unit = {},
     onLockChanged: (Boolean) -> Unit,
     onThemeChanged: (Boolean) -> Unit = {},
     onRepairImport: () -> Unit = {},
@@ -404,7 +405,7 @@ fun SettingsDialog(
     androidx.activity.compose.BackHandler(enabled = rulesPage != 0) { rulesPage = if (rulesPage >= 2) 1 else 0 }
     if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }) { AppRulesPage({ rulesPage = 2 }, { rulesPage = 3 }) }
     else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = 1 }) { MessageLearnerPage(toast) }
-    else if (rulesPage == 3) FullScreen("Learned Merchants", { rulesPage = 1 }) { LearnedMerchantsPage() }
+    else if (rulesPage == 3) FullScreen("Merchants Categories", { rulesPage = 1 }) { LearnedMerchantsPage() }
     else FullScreen("Settings", onClose) {
         AppearanceAndCategories(onThemeChanged)
         AppRulesRow { rulesPage = 1 }
@@ -467,6 +468,8 @@ fun SettingsDialog(
         }
         Text("Spreadsheet: a CSV sheet of all purchases and expenses (date, type, merchant, category, amount, card) that opens in Excel / Google Sheets.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = onExportCsv) { Text("Export sheet (CSV)") }
+        Text("Investments: a separate CSV with accounts, typed values, deposits and withdrawals.", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = onExportInvestCsv) { Text("Export investments (CSV)") }
         HorizontalDivider()
         Text("Home screen widget: long-press the home screen > Widgets > Card Tracker.", style = MaterialTheme.typography.bodySmall)
     }

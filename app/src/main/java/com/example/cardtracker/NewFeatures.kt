@@ -148,6 +148,23 @@ object Analytics {
         return sb.toString()
     }
 
+    /** Investments CSV: date,account,kind,amount,from_or_to,note. Kinds: START, VALUE, DEPOSIT, WITHDRAWAL. */
+    fun buildInvestCsv(accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>, cards: List<Card>, debits: List<DebitCard>): String {
+        val sb = StringBuilder("date,account,kind,amount,from_or_to,note\n")
+        val rows = mutableListOf<List<String>>()
+        accounts.forEach { a ->
+            val ref = "I:" + a.id
+            if (a.startBalance != 0.0) rows.add(listOf("", a.name, "START", fmtCsv(a.startBalance), "", if (a.archived) "archived" else ""))
+            entries.filter { it.accountId == a.id }.forEach { e -> rows.add(listOf(e.date, a.name, "VALUE", fmtCsv(e.value), "", e.note)) }
+            transfers.filter { it.fromRef == ref || it.toRef == ref }.forEach { t ->
+                val inn = t.toRef == ref
+                rows.add(listOf(t.date, a.name, if (inn) "DEPOSIT" else "WITHDRAWAL", fmtCsv(t.amount), refLabel(if (inn) t.fromRef else t.toRef, cards, debits), t.note))
+            }
+        }
+        rows.sortedWith(compareBy({ it[1] }, { it[0] })).forEach { r -> sb.append(r.joinToString(",") { csvCell(it) }).append('\n') }
+        return sb.toString()
+    }
+
     private fun fmtCsv(v: Double): String = String.format(java.util.Locale.US, "%.2f", v)
 
     /**

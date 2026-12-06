@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Backup {
-    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), recurring: List<Recurring> = emptyList(), income: List<Income> = emptyList(), settings: JSONObject? = null, debitCards: List<DebitCard> = emptyList(), deposits: List<DebitDeposit> = emptyList(), transfers: List<Transfer> = emptyList(), photos: Map<String, String>? = null, deletedSmsKeys: List<String> = emptyList()): String {
+    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), recurring: List<Recurring> = emptyList(), income: List<Income> = emptyList(), settings: JSONObject? = null, debitCards: List<DebitCard> = emptyList(), deposits: List<DebitDeposit> = emptyList(), transfers: List<Transfer> = emptyList(), photos: Map<String, String>? = null, deletedSmsKeys: List<String> = emptyList(), investAccounts: List<InvestAccount> = emptyList(), investEntries: List<InvestEntry> = emptyList()): String {
         val root = JSONObject()
         root.put("app", "CardTracker")
         root.put("format", 1)
@@ -53,13 +53,15 @@ object Backup {
             put("id", t.id); put("fromRef", t.fromRef); put("toRef", t.toRef); put("amount", t.amount); put("fee", t.fee); put("date", t.date); put("note", t.note)
             put("smsKey", t.smsKey ?: JSONObject.NULL); put("purchaseId", t.purchaseId ?: JSONObject.NULL); put("feePurchaseId", t.feePurchaseId ?: JSONObject.NULL); put("archived", t.archived); put("rank", t.rank); put("smsBody", t.smsBody ?: JSONObject.NULL) }) } })
         if (photos != null) root.put("photos", JSONObject().also { o -> photos.forEach { (k, v) -> o.put(k, v) } })
+        root.put("investAccounts", JSONArray().also { a -> investAccounts.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("name", x.name); put("startBalance", x.startBalance); put("color", x.color); put("sortOrder", x.sortOrder); put("archived", x.archived) }) } })
+        root.put("investEntries", JSONArray().also { a -> investEntries.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("accountId", x.accountId); put("date", x.date); put("value", x.value); put("note", x.note) }) } })
         root.put("deletedSmsKeys", JSONArray().also { a -> deletedSmsKeys.forEach { a.put(it) } })
         return root.toString(2)
     }
 
     private fun JSONObject.str(k: String): String? = if (isNull(k)) null else getString(k)
 
-    data class Data(val cards: List<Card>, val purchases: List<Purchase>, val expenses: List<Expense>, val recurring: List<Recurring> = emptyList(), val income: List<Income> = emptyList(), val settings: JSONObject? = null, val debitCards: List<DebitCard> = emptyList(), val deposits: List<DebitDeposit> = emptyList(), val transfers: List<Transfer> = emptyList(), val photos: Map<String, String> = emptyMap(), val deletedSmsKeys: List<String> = emptyList())
+    data class Data(val cards: List<Card>, val purchases: List<Purchase>, val expenses: List<Expense>, val recurring: List<Recurring> = emptyList(), val income: List<Income> = emptyList(), val settings: JSONObject? = null, val debitCards: List<DebitCard> = emptyList(), val deposits: List<DebitDeposit> = emptyList(), val transfers: List<Transfer> = emptyList(), val photos: Map<String, String> = emptyMap(), val deletedSmsKeys: List<String> = emptyList(), val investAccounts: List<InvestAccount> = emptyList(), val investEntries: List<InvestEntry> = emptyList())
 
     fun parse(text: String): Data {
         val root = JSONObject(text)
@@ -121,6 +123,10 @@ object Backup {
                 smsKey = o.str("smsKey"), purchaseId = if (o.isNull("purchaseId")) null else o.getInt("purchaseId"), feePurchaseId = if (o.isNull("feePurchaseId")) null else o.getInt("feePurchaseId"), archived = o.optBoolean("archived", false), rank = o.optDouble("rank", 0.0), smsBody = o.str("smsBody")) } } }
         val ph = root.optJSONObject("photos")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
         val dk = root.optJSONArray("deletedSmsKeys")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
-        return Data(cards, ps, ex, rec, inc, root.optJSONObject("settings"), dc, dd, tr, ph, dk)
+        val ia = root.optJSONArray("investAccounts")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            InvestAccount(id = o.getInt("id"), name = o.getString("name"), startBalance = o.optDouble("startBalance", 0.0), color = o.optInt("color", 0xFF5B6CFF.toInt()), sortOrder = o.optInt("sortOrder", 0), archived = o.optBoolean("archived", false)) } } } ?: emptyList()
+        val ie = root.optJSONArray("investEntries")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            InvestEntry(id = o.getInt("id"), accountId = o.getInt("accountId"), date = o.getString("date"), value = o.getDouble("value"), note = o.optString("note", "")) } } } ?: emptyList()
+        return Data(cards, ps, ex, rec, inc, root.optJSONObject("settings"), dc, dd, tr, ph, dk, ia, ie)
     }
 }

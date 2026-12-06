@@ -40,6 +40,7 @@ fun refLabel(ref: String, credits: List<Card>, debits: List<DebitCard>): String 
     ref == "CASH" -> "Cash"
     ref.startsWith("D:") -> debits.firstOrNull { "D:" + it.id == ref }?.let { it.name + (it.last4?.let { l -> " $l" } ?: "") } ?: "Debit"
     ref.startsWith("C:") -> credits.firstOrNull { "C:" + it.id == ref }?.label ?: "Credit"
+    ref.startsWith("I:") -> InvestNames.map[ref] ?: "Investment"
     else -> "Outside"
 }
 
@@ -160,15 +161,18 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
 @Composable
 fun TransferDialog(
     initial: Transfer?, presetFrom: String?, credits: List<Card>, debits: List<DebitCard>,
-    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null, lockFrom: Boolean = false
+    onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null, lockFrom: Boolean = false,
+    invests: List<InvestAccount> = emptyList(), presetTo: String? = null
 ) {
     val fawry = debits.firstOrNull { it.last4 == "0297" } ?: debits.firstOrNull { it.name.contains("fawry", true) } ?: debits.firstOrNull()
-    val fromOptions = credits.map { "C:" + it.id } + debits.map { "D:" + it.id } + listOf("CASH")
-    var from by remember { mutableStateOf(initial?.fromRef ?: presetFrom ?: fromOptions.firstOrNull() ?: "CASH") }
+    val investRefs = invests.filter { !it.archived || it.id.toString() == initial?.fromRef?.removePrefix("I:") || it.id.toString() == initial?.toRef?.removePrefix("I:") }.map { "I:" + it.id }
+    val fromOptions = credits.map { "C:" + it.id } + debits.map { "D:" + it.id } + listOf("CASH") + investRefs
+    val inFromDefault = if (presetTo?.startsWith("I:") == true) (debits.firstOrNull()?.let { "D:" + it.id } ?: "CASH") else null
+    var from by remember { mutableStateOf(initial?.fromRef ?: presetFrom ?: inFromDefault ?: fromOptions.firstOrNull() ?: "CASH") }
     val billToCredit = initial?.purchaseId != null && initial.toRef.startsWith("C:")  // a card-bill transfer created by Mark paid
-    fun toOptionsFor(f: String) = if (f.startsWith("C:")) (debits.map { "D:" + it.id } + if (billToCredit) credits.map { "C:" + it.id }.filter { it != f } else emptyList()) else (debits.map { "D:" + it.id } + "CASH").filter { it != f }
-    fun defaultTo(f: String): String = if (f.startsWith("C:")) (fawry?.let { "D:" + it.id } ?: "") else if (f == "CASH") debits.firstOrNull()?.let { "D:" + it.id } ?: "" else "CASH"
-    var to by remember { mutableStateOf(initial?.toRef ?: defaultTo(from)) }
+    fun toOptionsFor(f: String) = if (f.startsWith("C:")) (debits.map { "D:" + it.id } + if (billToCredit) credits.map { "C:" + it.id }.filter { it != f } else emptyList()) else if (f.startsWith("I:")) (debits.map { "D:" + it.id } + "CASH") else (debits.map { "D:" + it.id } + "CASH" + investRefs).filter { it != f }
+    fun defaultTo(f: String): String = if (f.startsWith("C:")) (fawry?.let { "D:" + it.id } ?: "") else if (f == "CASH" || f.startsWith("I:")) debits.firstOrNull()?.let { "D:" + it.id } ?: (if (f == "CASH") "" else "CASH") else "CASH"
+    var to by remember { mutableStateOf(initial?.toRef ?: presetTo ?: defaultTo(from)) }
     var amount by remember { mutableStateOf(initial?.amount?.let { numT(it) } ?: "") }
     var pct by remember { mutableStateOf(if (initial != null) (if (initial.amount > 0 && initial.fee > 0) numT(initial.fee / initial.amount * 100) else "0") else "1") }
     var feeText by remember { mutableStateOf(initial?.fee?.let { numT(it) } ?: "") }
@@ -191,7 +195,7 @@ fun TransferDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (lockFrom) Text("From: " + refLabel(from, credits, debits), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 else Text("From", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!lockFrom) Chips(fromOptions, from) { from = it; if (it == to || (it.startsWith("C:") && !to.startsWith("D:"))) to = defaultTo(it); feeEdited = false; pct = if (it.startsWith("C:")) "1" else "0" }
+                if (!lockFrom) Chips(fromOptions, from) { from = it; if (it == to || (it.startsWith("C:") && !to.startsWith("D:")) || (it.startsWith("I:") && to.startsWith("I:"))) to = defaultTo(it); feeEdited = false; pct = if (it.startsWith("C:")) "1" else "0" }
                 if (lockFrom && !fromCredit) {
                     val others = toOptionsFor(from).filter { it.startsWith("D:") }
                     if (others.isNotEmpty()) {
@@ -236,6 +240,8 @@ fun TransferDialog(
                     amt == null || amt <= 0 || d == null -> error = "Please check the amount and date"
                     to.isBlank() -> error = "Choose where it goes (add a debit card first)"
                     to == from -> error = "From and To must be different"
+                    (from.startsWith("C:") && to.startsWith("I:")) || (from.startsWith("I:") && to.startsWith("C:")) -> error = "Credit cannot go to or from Investment. Move it to a debit card first."
+                    from.startsWith("I:") && to.startsWith("I:") -> error = "Choose a debit card or cash"
                     fromCredit && !to.startsWith("D:") && !(billToCredit && to.startsWith("C:")) -> error = "Credit can only go to a debit card"
                     else -> onSave(Transfer(id = initial?.id ?: 0, fromRef = from, toRef = to, amount = amt, fee = fee, date = d.toString(), note = note.trim(),
                         smsKey = initial?.smsKey, purchaseId = initial?.purchaseId, feePurchaseId = initial?.feePurchaseId))

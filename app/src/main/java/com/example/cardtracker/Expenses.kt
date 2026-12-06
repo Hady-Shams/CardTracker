@@ -117,7 +117,8 @@ fun ExpensesPage(
     onDeleteIncome: (Income) -> Unit = {},
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
-    onExportCsv: (YearMonth) -> Unit = {}
+    onExportCsv: (YearMonth) -> Unit = {},
+    investSlot: (@Composable () -> Unit)? = null
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var showUpcoming by remember { mutableStateOf(false) }
@@ -166,11 +167,20 @@ fun ExpensesPage(
                 }
             }
         }
-        SafeToSpendCard(
-            SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
-            java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() },
-            onClick = { showSafe = true }
-        )
+        val safeCard: @Composable () -> Unit = {
+            SafeToSpendCard(
+                SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
+                java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() },
+                onClick = { showSafe = true }
+            )
+        }
+        if (investSlot == null) safeCard() else {
+            val homePager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
+            androidx.compose.foundation.pager.HorizontalPager(homePager, pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { pg ->
+                if (pg == 0) safeCard() else investSlot()
+            }
+            PagerDots(2, homePager.currentPage)
+        }
         if (showSafe) androidx.compose.ui.window.Dialog(
             onDismissRequest = { showSafe = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
