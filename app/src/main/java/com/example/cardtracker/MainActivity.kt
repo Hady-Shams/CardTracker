@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -401,30 +402,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     val archiveCount = archiveLines.size
 
+    Box(Modifier.fillMaxSize().imePadding()) {
     Scaffold(
-        modifier = Modifier.imePadding(),
-        bottomBar = {
-            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).navigationBarsPadding()) {
-                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
-                        val sel = tab == i
-                        Column(
-                            Modifier.weight(1f).fillMaxHeight().clickable { tab = i; if (i != 1) { showCal = false; showArchive = false } },
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top
-                        ) {
-                            Spacer(Modifier.height(9.5.dp))
-                            Box(
-                                Modifier.background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp))
-                                    .padding(horizontal = 14.dp, vertical = 1.dp)
-                            ) { Text(icon, fontSize = 16.sp, lineHeight = 18.sp) }
-                            Spacer(Modifier.height(2.dp))
-                            Text(label, fontSize = 9.sp, lineHeight = 11.sp, style = androidx.compose.ui.text.TextStyle(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)), maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-        },
         topBar = {
             if (tab == 1) TopAppBar(
                 title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
@@ -448,9 +427,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 92.dp)) },
         floatingActionButton = {
-            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(onClick = {
+            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = 92.dp), onClick = {
                 if (cardsMode == 0) { editingCard = null; showCardDialog = true }
                 else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
@@ -570,7 +549,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     }
                 }
             },
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!hasSms) {
@@ -695,6 +674,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 )
             }
         }
+    }
+    BottomBar(Modifier.align(Alignment.BottomCenter), tab) { i -> tab = i; if (i != 1) { showCal = false; showArchive = false } }
     }
 
     payTarget?.let { s ->
@@ -1600,6 +1581,37 @@ fun LockScreen(onUnlocked: () -> Unit) {
     }
 }
 
+
+/** The floating bottom bar: a rounded surface over the page, 4dp above the phone's gesture area. */
+@Composable
+private fun BottomBar(modifier: Modifier = Modifier, tab: Int, onSelect: (Int) -> Unit) {
+    Column(
+        modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(58.dp)
+                .shadow(8.dp, RoundedCornerShape(29.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(29.dp)),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+                val sel = tab == i
+                Column(
+                    Modifier.weight(1f).fillMaxHeight().clickable { onSelect(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                ) {
+                    Box(
+                        Modifier.background(if (sel) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, RoundedCornerShape(11.dp))
+                            .padding(horizontal = 14.dp, vertical = 1.dp)
+                    ) { Text(icon, fontSize = 16.sp, lineHeight = 18.sp) }
+                    Spacer(Modifier.height(2.dp))
+                    Text(label, fontSize = 9.sp, lineHeight = 11.sp, style = androidx.compose.ui.text.TextStyle(lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.Both)), maxLines = 1, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (sel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
 
 val bentoLight = lightColorScheme(
     primary = Color(0xFFF26B3A), onPrimary = Color.White,

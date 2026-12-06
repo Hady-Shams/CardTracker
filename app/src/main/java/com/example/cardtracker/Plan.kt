@@ -98,7 +98,7 @@ fun PlanPage(
     val ctx = LocalContext.current
     var sub by remember { mutableStateOf(0) }
     val primary = MaterialTheme.colorScheme.primary
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Plan", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             EyeButton()
