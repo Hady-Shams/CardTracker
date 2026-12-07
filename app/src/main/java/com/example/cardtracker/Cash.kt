@@ -226,7 +226,7 @@ fun TransferDialog(
                     val others = toOptionsFor(from).filter { it.startsWith("D:") }
                     if (from == "CASH") {
                         if (others.isNotEmpty()) {
-                            Text("Debit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("To: Debit", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Chips(others, to) { to = it }
                         }
                     } else {
