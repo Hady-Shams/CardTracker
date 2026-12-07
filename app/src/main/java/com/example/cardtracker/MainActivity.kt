@@ -173,12 +173,6 @@ class MainActivity : ComponentActivity() {
 
 fun money(x: Double): String = String.format(Locale.US, "%,.2f", x)
 
-private val SMS_PERMISSIONS = arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
-
-private fun smsGranted(ctx: android.content.Context) = SMS_PERMISSIONS.all {
-    ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
-}
-
 // ---------- Main screen ----------
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -283,14 +277,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         pendingRestore = uri
     }
     var hasSms by remember { mutableStateOf(smsGranted(ctx)) }
+    var hasNotif by remember { mutableStateOf(NotifReader.granted(ctx)) }
     var showSmsSenders by remember { mutableStateOf(false) }
     var smsTeachScope by remember { mutableStateOf<String?>(null) }
 
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasSms = smsGranted(ctx) }
-
-    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasSms = smsGranted(ctx)
-        if (hasSms) showSmsSenders = true
+        hasNotif = NotifReader.granted(ctx)
     }
 
     val snackbar = remember { SnackbarHostState() }
@@ -418,7 +411,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
                             if (cardsMode != 2) DropdownMenuItem(text = { Text("SMS senders") }, onClick = {
                                 topMenu = false
-                                if (!hasSms) permLauncher.launch(SMS_PERMISSIONS) else showSmsSenders = true
+                                showSmsSenders = true
                             })
                             DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
@@ -554,15 +547,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!hasSms) {
-                item(key = "sms") {
-                    SmsBanner(
-                        onEnable = { permLauncher.launch(SMS_PERMISSIONS) },
-                        onSettings = {
-                            ctx.startActivity(
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName))
-                            )
-                        }
+            if ((!hasSms || !hasNotif) && cardsMode != 2) {
+                item(key = "srcline") {
+                    Text(
+                        "SMS and notification access are turned on in Settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
@@ -932,30 +923,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onEmpty = { vm.emptyTrash() },
             onDismiss = { showTrash = false }
         )
-    }
-}
-
-@Composable
-fun SmsBanner(onEnable: () -> Unit, onSettings: () -> Unit) {
-    M3Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Read bank SMS automatically", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Allow SMS access and new card purchases are added by themselves. Messages are read on this phone only.",
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onEnable) { Text("Allow") }
-                OutlinedButton(onClick = onSettings) { Text("App settings") }
-            }
-            Text(
-                "If Allow does nothing: App settings > three dots (top right) > Allow restricted settings, then Permissions > SMS > Allow.",
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
     }
 }
 

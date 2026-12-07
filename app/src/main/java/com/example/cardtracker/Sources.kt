@@ -1,7 +1,13 @@
 package com.example.cardtracker
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,6 +53,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -55,6 +62,13 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 
 // ---------- labels and lists ----------
+
+/** The two SMS permissions the app needs, shared by the Settings rows and the SMS senders screen. */
+internal val SMS_PERMISSIONS = arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+
+internal fun smsGranted(ctx: Context) = SMS_PERMISSIONS.all {
+    ContextCompat.checkSelfPermission(ctx, it) == PackageManager.PERMISSION_GRANTED
+}
 
 fun appLabel(ctx: Context, pkg: String): String = runCatching {
     val pm = ctx.packageManager
@@ -119,9 +133,9 @@ fun SourceNavRow(title: String, sub: String, onOpen: () -> Unit) {
     HorizontalDivider()
 }
 
-/** Settings row: the notification access state and the Grant button. */
+/** Settings row: the notification access state. Tapping it opens the apps screen, where access is granted. */
 @Composable
-fun NotifAccessRow(toast: (String) -> Unit) {
+fun NotifAccessRow(toast: (String) -> Unit, onOpen: () -> Unit = {}) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(NotifReader.granted(ctx)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -129,7 +143,7 @@ fun NotifAccessRow(toast: (String) -> Unit) {
         if (now && !granted) NotifReader.rebind(ctx)
         granted = now
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable { onOpen() }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Read notifications", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -137,15 +151,12 @@ fun NotifAccessRow(toast: (String) -> Unit) {
                 style = MaterialTheme.typography.bodySmall
             )
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                if (granted) "Allowed" else "Not allowed",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-            )
-            if (granted) TextButton(onClick = { NotifReader.openAccess(ctx) }) { Text("Change") }
-            else Button(onClick = { NotifReader.openAccess(ctx) }) { Text("Grant") }
-        }
+        Text(
+            if (granted) "Allowed" else "Not allowed",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+        )
+        Text("\u203A", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp))
     }
     HorizontalDivider()
 }
@@ -161,6 +172,7 @@ private fun SourceRow(
     onSubClick: () -> Unit,
     checked: Boolean,
     onCheck: (Boolean) -> Unit,
+    enabled: Boolean = true,
     extra: (@Composable () -> Unit)? = null
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -177,7 +189,7 @@ private fun SourceRow(
                 modifier = Modifier.clickable { onSubClick() }
             )
         }
-        Checkbox(checked = checked, onCheckedChange = onCheck)
+        Checkbox(checked = checked, onCheckedChange = onCheck, enabled = enabled)
     }
     if (extra != null && checked) extra()
     HorizontalDivider()
@@ -242,7 +254,15 @@ fun AppsToReadPage(toast: (String) -> Unit, onTeach: (String) -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = NotifReader.granted(ctx) }
 
     Text("Tick the apps whose notifications should become expenses. Each app goes to one card.", style = MaterialTheme.typography.bodySmall)
-    if (!granted) Text("Notification access is not allowed yet. Grant it in Settings first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (granted) {
+            Text("Notification access is allowed.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { NotifReader.openAccess(ctx) }) { Text("Change") }
+        } else {
+            Text("Notification access is not allowed yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Button(onClick = { NotifReader.openAccess(ctx) }) { Text("Grant") }
+        }
+    }
     OutlinedTextField(q, { q = it }, label = { Text("Search apps") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     Text("${ticked.size} of ${apps.size} ticked", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -300,6 +320,12 @@ fun SmsSendersPage(toast: (String) -> Unit, onTeach: (String) -> Unit, onPick: (
     var fromDate by remember { mutableStateOf(LocalDate.now().minusDays(90)) }
     var note by remember { mutableStateOf<String?>(null) }
     var version by remember { mutableStateOf(0) }
+    var granted by remember { mutableStateOf(smsGranted(ctx)) }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        granted = smsGranted(ctx)
+        version++
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { granted = smsGranted(ctx) }
 
     fun reload() {
         scope.launch {
@@ -319,18 +345,39 @@ fun SmsSendersPage(toast: (String) -> Unit, onTeach: (String) -> Unit, onPick: (
     }
 
     Text("One row per bank sender. Tick the ones the app may read, and choose the card their messages belong to.", style = MaterialTheme.typography.bodySmall)
-    if (missing) Text("SMS permission is missing. Allow it from the phone's app settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    if (!granted) {
+        Text("SMS access is not allowed yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { permLauncher.launch(SMS_PERMISSIONS) }) { Text("Allow") }
+            OutlinedButton(onClick = {
+                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)))
+            }) { Text("App settings") }
+        }
+        Text(
+            "If Allow does nothing: App settings > three dots (top right) > Allow restricted settings, then Permissions > SMS > Allow.",
+            style = MaterialTheme.typography.bodySmall
+        )
+    } else if (missing) {
+        Text("SMS could not be read. Check the permission from the phone's app settings.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
     OutlinedTextField(q, { q = it }, label = { Text("Search sender") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-    val onCount = senders.count { !off.contains(Sources.sms(it.address)) }
-    Text("$onCount of ${senders.size} ticked", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val mapped = senders.count { refsOf(it.address).isNotEmpty() }
+    val onCount = senders.count { refsOf(it.address).isNotEmpty() && !off.contains(Sources.sms(it.address)) }
+    val needCard = senders.size - mapped
+    Text(
+        "$onCount of $mapped ticked" + if (needCard > 0) "  -  $needCard need a card" else "",
+        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 
     val shown = senders.filter { q.isBlank() || it.address.contains(q, true) || it.lastBody.contains(q, true) }
+        .sortedBy { refsOf(it.address).isEmpty() }
     Column {
         shown.forEach { s ->
             val refs = refsOf(s.address)
-            val on = !off.contains(Sources.sms(s.address))
+            val mappedHere = refs.isNotEmpty()
+            val on = mappedHere && !off.contains(Sources.sms(s.address))
             val sub = when {
-                refs.isEmpty() -> "Choose card"
+                refs.isEmpty() -> "No card yet, choose one to turn this sender on"
                 refs.size == 1 -> "Card: " + cardRefLabel(cards, debits, refs.first())
                 else -> "Cards: " + refs.map { cardRefLabel(cards, debits, it) }.joinToString(", ")
             }
@@ -339,9 +386,12 @@ fun SmsSendersPage(toast: (String) -> Unit, onTeach: (String) -> Unit, onPick: (
                 sub = sub, subColor = refs.isEmpty(),
                 onSubClick = { cardFor = s.address },
                 checked = on,
+                enabled = mappedHere,
                 onCheck = { on2 ->
-                    off = if (on2) off - Sources.sms(s.address) else off + Sources.sms(s.address)
-                    Prefs.setSmsOff(ctx, off)
+                    if (mappedHere) {
+                        off = if (on2) off - Sources.sms(s.address) else off + Sources.sms(s.address)
+                        Prefs.setSmsOff(ctx, off)
+                    }
                 },
                 extra = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -409,6 +459,11 @@ fun SmsSendersPage(toast: (String) -> Unit, onTeach: (String) -> Unit, onPick: (
                     if (value != d.smsSender) db.debitDao().update(d.copy(smsSender = value))
                 }
                 cardFor = null
+                // A sender that just got a card starts on, otherwise it would stay silently switched off.
+                if (picked.isNotEmpty()) {
+                    off = off - Sources.sms(sender)
+                    Prefs.setSmsOff(ctx, off)
+                }
                 version++
             }
         }, onDismiss = { cardFor = null })

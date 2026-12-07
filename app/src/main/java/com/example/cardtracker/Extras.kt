@@ -70,11 +70,15 @@ fun spentIn(purchases: List<Purchase>, ym: YearMonth): Double =
 
 @Composable
 fun FullScreen(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    // The scroll is the page root, exactly like the Expenses and Plan tabs: the padding lives inside
+    // the scroll, so content runs to the bottom edge and passes under the floating bar.
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 100.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            content()
-        }
+        content()
     }
 }
 
@@ -405,15 +409,20 @@ fun SettingsDialog(
     var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 3 Merchants, 4 Apps to read, 5 SMS senders
     var learnerScope by remember { mutableStateOf<String?>(null) }
     var backTo by remember { mutableStateOf(1) }
-    androidx.activity.compose.BackHandler(enabled = rulesPage != 0) { rulesPage = if (rulesPage >= 2) backTo else 0 }
+    androidx.activity.compose.BackHandler(enabled = rulesPage != 0) {
+        rulesPage = when {
+            rulesPage == 2 -> backTo
+            rulesPage == 3 -> 1
+            else -> 0
+        }
+    }
     if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }, { backTo = 1; rulesPage = 3 }) }
     else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = backTo }) { MessageLearnerPage(toast, learnerScope, learnerScope != null) }
     else if (rulesPage == 3) FullScreen("Merchants Categories", { rulesPage = 1 }) { LearnedMerchantsPage() }
     else if (rulesPage == 4) FullScreen("Apps to read", { rulesPage = 0 }) { AppsToReadPage(toast) { src -> learnerScope = src; backTo = 4; rulesPage = 2 } }
     else if (rulesPage == 5) FullScreen("SMS senders", { rulesPage = 0 }) { SmsSendersPage(toast, { src -> learnerScope = src; backTo = 5; rulesPage = 2 }, onPickSms) }
     else FullScreen("Settings", onClose) {
-        NotifAccessRow(toast)
-        SourceNavRow("Apps to read (${Prefs.notifOn(ctx).size})", "Which apps' notifications become expenses, and the card each one goes to.", { rulesPage = 4 })
+        NotifAccessRow(toast, onOpen = { rulesPage = 4 })
         SourceNavRow("SMS senders", "Which bank senders the app may read, and the cards their messages belong to.", { rulesPage = 5 })
         AppearanceAndCategories(onThemeChanged)
         AppRulesRow { rulesPage = 1 }
