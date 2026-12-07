@@ -140,8 +140,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Remembers a deleted entry so it cannot come back, from either channel: the message key it
+     * came from, and the charge's own signature (amount, day, merchant, card, kind).
+     */
+    private suspend fun rememberDeleted(f: TxFacts, smsKey: String?) {
+        val dao = db.deletedSmsDao()
+        val now = System.currentTimeMillis()
+        smsKey?.let { dao.add(DeletedSmsKey(it, now)) }
+        dao.add(DeletedSmsKey(Dedupe.contentSig(f), now))
+    }
+
     fun deleteTransfer(t: Transfer) = viewModelScope.launch {
-        t.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        rememberDeleted(TxFacts(t.amount, t.date, t.note, t.fromRef, "TRANSFER", 'S'), t.smsKey)
         withContext(Dispatchers.IO) { db.withTransaction { dropPurchases(t); db.transferDao().delete(t) } }
     }
 
@@ -158,7 +169,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveDeposit(d: DebitDeposit) = viewModelScope.launch { if (d.id == 0) db.debitDao().insertDeposit(d) else db.debitDao().updateDeposit(d) }
     fun deleteDeposit(d: DebitDeposit) = viewModelScope.launch {
-        d.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        rememberDeleted(TxFacts(d.amount, d.date, d.label, "D:" + d.cardId, "DEPOSIT", 'S'), d.smsKey)
         db.debitDao().deleteDeposit(d)
     }
     fun deleteDebitCard(c: DebitCard) = viewModelScope.launch { db.debitDao().delete(c) }
@@ -347,7 +358,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun flagExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(flagged = !e.flagged)) }
     fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = null)) }
     fun deleteExpenseForever(e: Expense) = viewModelScope.launch {
-        e.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        rememberDeleted(TxFacts(e.amount, e.date, e.merchant, e.debitCardId?.let { id -> "D:$id" }, e.type, 'S'), e.smsKey)
         db.expenseDao().delete(e)
     }
 
@@ -383,15 +394,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun deleteForever(p: Purchase) = viewModelScope.launch {
-        p.smsKey?.let { db.deletedSmsDao().add(DeletedSmsKey(it, System.currentTimeMillis())) }
+        rememberDeleted(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S'), p.smsKey)
         db.purchaseDao().delete(p)
     }
 
     fun emptyTrash() = viewModelScope.launch {
-        // Only entries already in the Trash disappear, so remember only their keys.
-        val trashed = db.purchaseDao().everything().filter { it.deletedAt != null }.mapNotNull { it.smsKey } +
-            db.expenseDao().all().filter { it.deletedAt != null }.mapNotNull { it.smsKey }
-        if (trashed.isNotEmpty()) db.deletedSmsDao().addAll(trashed.map { DeletedSmsKey(it, System.currentTimeMillis()) })
+        // Only entries already in the Trash disappear, so remember only those.
+        val now = System.currentTimeMillis()
+        val keys = mutableListOf<String>()
+        db.purchaseDao().everything().filter { it.deletedAt != null }.forEach { p ->
+            p.smsKey?.let { keys += it }
+            keys += Dedupe.contentSig(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S'))
+        }
+        db.expenseDao().all().filter { it.deletedAt != null }.forEach { e ->
+            e.smsKey?.let { keys += it }
+            keys += Dedupe.contentSig(TxFacts(e.amount, e.date, e.merchant, e.debitCardId?.let { id -> "D:$id" }, e.type, 'S'))
+        }
+        if (keys.isNotEmpty()) db.deletedSmsDao().addAll(keys.map { DeletedSmsKey(it, now) })
         db.purchaseDao().emptyTrash(); db.expenseDao().emptyTrash()
     }
 

@@ -103,6 +103,7 @@ object Prefs {
     fun exportAll(c: Context): org.json.JSONObject {
         val o = org.json.JSONObject()
         p(c).all.forEach { (k, v) ->
+            if (k.startsWith("samples_")) return@forEach
             when (v) {
                 is Boolean -> o.put(k, org.json.JSONObject().put("t", "b").put("v", v))
                 is Float -> o.put(k, org.json.JSONObject().put("t", "f").put("v", v.toDouble()))
@@ -116,6 +117,7 @@ object Prefs {
     fun importAll(c: Context, o: org.json.JSONObject) {
         val e = p(c).edit()
         o.keys().forEach { k ->
+            if (k.startsWith("samples_")) return@forEach
             val x = o.optJSONObject(k) ?: return@forEach
             when (x.optString("t")) {
                 "b" -> e.putBoolean(k, x.getBoolean("v"))
@@ -127,6 +129,82 @@ object Prefs {
         }
         e.apply()
     }
+    // ----- notification reading and SMS sources (10.7) -----
+
+    private fun strSet(c: Context, key: String): Set<String> = try {
+        val a = org.json.JSONArray(p(c).getString(key, null) ?: "[]")
+        (0 until a.length()).map { a.getString(it) }.toSet()
+    } catch (_: Exception) { emptySet() }
+
+    private fun setStrSet(c: Context, key: String, s: Set<String>) =
+        p(c).edit().putString(key, org.json.JSONArray(s.toList()).toString()).apply()
+
+    /** Packages whose notifications the app may read. */
+    fun notifOn(c: Context): Set<String> = strSet(c, "notifOn")
+    fun setNotifOn(c: Context, s: Set<String>) = setStrSet(c, "notifOn", s)
+
+    /** Package -> "C:<cardId>" or "D:<cardId>": the card that app's purchases go to. */
+    fun notifCards(c: Context): Map<String, String> {
+        val j = p(c).getString("notifCards", null) ?: return emptyMap()
+        return try { val o = org.json.JSONObject(j); o.keys().asSequence().associateWith { o.getString(it) } } catch (_: Exception) { emptyMap() }
+    }
+    fun setNotifCards(c: Context, m: Map<String, String>) =
+        p(c).edit().putString("notifCards", org.json.JSONObject(m as Map<*, *>).toString()).apply()
+
+    /** SMS senders switched off on the SMS senders screen. Absent means on. */
+    fun smsOff(c: Context): Set<String> = strSet(c, "smsOff")
+    fun setSmsOff(c: Context, s: Set<String>) = setStrSet(c, "smsOff", s)
+
+    /** Local teaching examples per app, newest first. Never exported, never imported. */
+    fun samples(c: Context, pkg: String): List<String> = try {
+        val a = org.json.JSONArray(p(c).getString("samples_" + pkg, null) ?: "[]")
+        (0 until a.length()).map { a.getString(it) }
+    } catch (_: Exception) { emptyList() }
+
+    fun addSample(c: Context, pkg: String, body: String) {
+        val next = (listOf(body) + samples(c, pkg).filter { it != body }).take(20)
+        p(c).edit().putString("samples_" + pkg, org.json.JSONArray(next).toString()).apply()
+    }
+
+    fun clearSamples(c: Context, pkg: String) { p(c).edit().remove("samples_" + pkg).apply() }
+
+    fun clearAllSamples(c: Context) {
+        val e = p(c).edit()
+        p(c).all.keys.filter { it.startsWith("samples_") }.forEach { e.remove(it) }
+        e.apply()
+    }
+
+    /** "read / recorded / not understood" over a 7 day window, per channel. */
+    data class Counts(val read: Int, val recorded: Int, val bad: Int)
+
+    private const val WEEK = 7L * 24 * 3600 * 1000
+
+    fun counts(c: Context, channel: String): Counts {
+        val since = p(c).getLong("cnt_" + channel + "_since", 0L)
+        if (since == 0L || System.currentTimeMillis() - since > WEEK) return Counts(0, 0, 0)
+        return Counts(
+            p(c).getInt("cnt_" + channel + "_read", 0),
+            p(c).getInt("cnt_" + channel + "_rec", 0),
+            p(c).getInt("cnt_" + channel + "_bad", 0)
+        )
+    }
+
+    fun bumpCounts(c: Context, channel: String, read: Int, recorded: Int, bad: Int) {
+        val e = p(c).edit()
+        val since = p(c).getLong("cnt_" + channel + "_since", 0L)
+        if (since == 0L || System.currentTimeMillis() - since > WEEK) {
+            e.putLong("cnt_" + channel + "_since", System.currentTimeMillis())
+            e.putInt("cnt_" + channel + "_read", read)
+            e.putInt("cnt_" + channel + "_rec", recorded)
+            e.putInt("cnt_" + channel + "_bad", bad)
+        } else {
+            e.putInt("cnt_" + channel + "_read", p(c).getInt("cnt_" + channel + "_read", 0) + read)
+            e.putInt("cnt_" + channel + "_rec", p(c).getInt("cnt_" + channel + "_rec", 0) + recorded)
+            e.putInt("cnt_" + channel + "_bad", p(c).getInt("cnt_" + channel + "_bad", 0) + bad)
+        }
+        e.apply()
+    }
+
     fun lock(c: Context): Boolean = p(c).getBoolean("lock", false)
     fun setLock(c: Context, v: Boolean) = p(c).edit().putBoolean("lock", v).apply()
     fun hideAmounts(c: Context): Boolean = p(c).getBoolean("hideAmounts", false)

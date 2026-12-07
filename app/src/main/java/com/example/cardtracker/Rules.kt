@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.getValue
@@ -91,7 +93,22 @@ object RulePlans {
     }
 }
 
-data class SmsRule(val phrase: String, val kind: RuleKind)
+data class SmsRule(val phrase: String, val kind: RuleKind, val source: String? = null)
+
+/** The filter chip that means "rules taught for any message". */
+const val ANY_SOURCE = "any"
+
+/**
+ * Which taught meaning a message gets. A rule taught for this source (an app or an SMS sender)
+ * is checked first, then the ones taught for any message. Pure, so it can be unit tested.
+ */
+fun matchRule(rules: List<SmsRule>, body: String, source: String?): RuleKind? {
+    fun norm(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim()
+    val b = norm(body)
+    fun hit(r: SmsRule) = r.phrase.isNotBlank() && b.contains(norm(r.phrase))
+    if (source != null) rules.firstOrNull { it.source == source && hit(it) }?.let { return it.kind }
+    return rules.firstOrNull { it.source == null && hit(it) }?.kind
+}
 
 object SmsRules {
     private fun p(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -104,23 +121,26 @@ object SmsRules {
             (0 until a.length()).mapNotNull {
                 val o = a.getJSONObject(it)
                 val k = runCatching { RuleKind.valueOf(o.getString("kind")) }.getOrNull() ?: return@mapNotNull null
-                SmsRule(o.getString("phrase"), k)
+                SmsRule(o.getString("phrase"), k, o.optString("source", "").ifBlank { null })
             }
         } catch (_: Exception) { emptyList() }
     }
 
     fun save(c: Context, list: List<SmsRule>) {
         val a = org.json.JSONArray()
-        list.forEach { a.put(org.json.JSONObject().put("phrase", it.phrase).put("kind", it.kind.name)) }
+        list.forEach { r ->
+            val o = org.json.JSONObject().put("phrase", r.phrase).put("kind", r.kind.name)
+            if (r.source != null) o.put("source", r.source)
+            a.put(o)
+        }
         p(c).edit().putString("smsRules", a.toString()).apply()
     }
 
-    /** The first taught rule whose phrase appears in the message, or null. */
-    fun match(c: Context, body: String): RuleKind? {
+    /** The first rule for this source, then the first one taught for any message, or null. */
+    fun match(c: Context, body: String, source: String? = null): RuleKind? {
         val rules = load(c)
         if (rules.isEmpty()) return null
-        val b = norm(body)
-        return rules.firstOrNull { it.phrase.isNotBlank() && b.contains(norm(it.phrase)) }?.kind
+        return matchRule(rules, body, source)
     }
 }
 
@@ -160,16 +180,25 @@ fun AppRulesPage(onOpenLearner: () -> Unit, onOpenMerchants: () -> Unit) {
     RulesNavRow("Merchants Categories ($nMerch)", "Merchant = category the app remembered", onOpenMerchants)
 }
 
-/** Message Learner page: teach a message; taught messages are grouped under their meaning, each group collapsed. */
+/** Message Learner: teach a message for one app, one sender, or for any message. */
 @Composable
-fun MessageLearnerPage(toast: (String) -> Unit) {
+fun MessageLearnerPage(toast: (String) -> Unit, initialSource: String? = null, autoTeach: Boolean = false) {
     val ctx = LocalContext.current
     var rules by remember { mutableStateOf(SmsRules.load(ctx)) }
-    var teaching by remember { mutableStateOf(false) }
+    var teaching by remember { mutableStateOf(autoTeach) }
     var editing by remember { mutableStateOf<SmsRule?>(null) }
     var lastDeleted by remember { mutableStateOf<SmsRule?>(null) }
     var open by remember { mutableStateOf(setOf<RuleKind>()) }
-    Text("Explain a bank message to the app, for example \"this means ATM withdrawal\". It is used the next time messages are imported or arrive. Old entries are not changed. Tap a taught message to edit it.", style = MaterialTheme.typography.bodySmall)
+    var filter by remember { mutableStateOf<String?>(initialSource) }
+    val sources = rules.mapNotNull { it.source }.distinct()
+    val shown = rules.filter { r ->
+        filter == null || (filter == ANY_SOURCE && r.source == null) || r.source == filter
+    }
+
+    Text(
+        "Explain a bank message to the app, for example \"this means ATM withdrawal\". A rule can apply to any message, or only to one app's notifications or one SMS sender. It is used the next time messages are imported or arrive. Old entries are not changed. Tap a taught message to edit it.",
+        style = MaterialTheme.typography.bodySmall
+    )
     OutlinedButton(onClick = { teaching = true }) { Text("Teach a message") }
     lastDeleted?.let { d ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -177,32 +206,44 @@ fun MessageLearnerPage(toast: (String) -> Unit) {
             TextButton(onClick = { rules = rules + d; SmsRules.save(ctx, rules); lastDeleted = null; toast("Restored") }) { Text("Undo") }
         }
     }
-    RuleKind.values().forEach { k ->
-        val mine = rules.filter { it.kind == k }
-        val isOpen = k in open
-        Row(Modifier.fillMaxWidth().clickable { open = if (isOpen) open - k else open + k }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (isOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
-            Text(k.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Text("${mine.size}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
+        FilterChip(selected = filter == ANY_SOURCE, onClick = { filter = ANY_SOURCE }, label = { Text("Any message") })
+        sources.forEach { src ->
+            FilterChip(selected = filter == src, onClick = { filter = src }, label = { Text(sourceLabel(ctx, src)) })
         }
-        if (isOpen) {
-            if (mine.isEmpty()) Text("No messages yet", style = MaterialTheme.typography.bodySmall)
-            mine.forEach { r ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("\"${r.phrase.take(80)}\"", Modifier.weight(1f).clickable { editing = r }, style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = { editing = r }) { Text("Edit") }
-                    TextButton(onClick = { rules = rules - r; SmsRules.save(ctx, rules); lastDeleted = r }) { Text("Delete") }
+    }
+    RuleKind.values().forEach { k ->
+        val mine = shown.filter { it.kind == k }
+        if (filter == null || mine.isNotEmpty()) {
+            val isOpen = k in open
+            Row(Modifier.fillMaxWidth().clickable { open = if (isOpen) open - k else open + k }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (isOpen) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary)
+                Text(k.label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text("${mine.size}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (isOpen) {
+                if (mine.isEmpty()) Text("No messages yet", style = MaterialTheme.typography.bodySmall)
+                mine.forEach { r ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable { editing = r }) {
+                            Text("\"${r.phrase.take(80)}\"", style = MaterialTheme.typography.bodyMedium)
+                            Text(sourceLabel(ctx, r.source), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        }
+                        TextButton(onClick = { editing = r }) { Text("Edit") }
+                        TextButton(onClick = { rules = rules - r; SmsRules.save(ctx, rules); lastDeleted = r }) { Text("Delete") }
+                    }
                 }
             }
+            HorizontalDivider()
         }
-        HorizontalDivider()
     }
     if (teaching) TeachDialog(onDismiss = { teaching = false }, onSave = { r ->
         rules = rules + r; SmsRules.save(ctx, rules); open = open + r.kind; teaching = false; toast("Rule saved")
-    })
+    }, initialSource = initialSource)
     editing?.let { old ->
         TeachDialog(
-            initialPhrase = old.phrase, initialKind = old.kind,
+            initialPhrase = old.phrase, initialKind = old.kind, initialSource = old.source,
             onDismiss = { editing = null },
             onSave = { r ->
                 rules = if (old in rules) rules.map { if (it == old) r else it } else rules + r
@@ -427,25 +468,54 @@ fun LearnedMerchantsPage() {
 }
 
 @Composable
-private fun TeachDialog(onDismiss: () -> Unit, onSave: (SmsRule) -> Unit, initialPhrase: String = "", initialKind: RuleKind = RuleKind.ATM) {
+private fun TeachDialog(
+    onDismiss: () -> Unit,
+    onSave: (SmsRule) -> Unit,
+    initialPhrase: String = "",
+    initialKind: RuleKind = RuleKind.ATM,
+    initialSource: String? = null
+) {
     val ctx = LocalContext.current
     var phrase by remember { mutableStateOf(initialPhrase) }
     var kind by remember { mutableStateOf(initialKind) }
+    var source by remember { mutableStateOf(initialSource) }
     var picking by remember { mutableStateOf(false) }
     var inbox by remember { mutableStateOf<List<SmsMsg>?>(null) }
+    var samples by remember { mutableStateOf<List<String>>(emptyList()) }
+    var showSamples by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initialPhrase.isBlank()) "Teach a message" else "Edit taught message") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                Text("1. Paste the message, or pick it from your SMS. Then keep only the words that identify it (for example \"ATM\" or \"cash withdrawal\"). Every message containing these words gets the meaning below.", style = MaterialTheme.typography.bodySmall)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                Text("1. What is this rule for?", style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = source == null, onClick = { source = null }, label = { Text("Any message") })
+                    if (initialSource != null) {
+                        FilterChip(selected = source == initialSource, onClick = { source = initialSource }, label = { Text(sourceLabel(ctx, initialSource)) })
+                    }
+                }
+                Text("2. Paste the message, or pick one. Then keep only the words that identify it (for example \"ATM\" or \"cash withdrawal\"). Every message containing these words gets the meaning below.", style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(phrase, { phrase = it }, label = { Text("Words to look for") }, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5)
-                TextButton(onClick = {
-                    try { inbox = SmsImporter.recentMessages(ctx); picking = true; err = null }
-                    catch (e: SecurityException) { err = "SMS permission is missing" }
-                }) { Text("Pick from my SMS") }
-                Text("2. What does it mean?", style = MaterialTheme.typography.bodySmall)
+                if (source == null) {
+                    TextButton(onClick = {
+                        try { inbox = SmsImporter.recentMessages(ctx); picking = true; err = null }
+                        catch (e: SecurityException) { err = "SMS permission is missing" }
+                    }) { Text("Pick from my SMS") }
+                } else if (Sources.isApp(source)) {
+                    TextButton(onClick = {
+                        samples = Prefs.samples(ctx, Sources.key(source))
+                        showSamples = true
+                        if (samples.isEmpty()) err = "Nothing captured from this app yet"
+                    }) { Text("Pick from this app's notifications") }
+                } else {
+                    TextButton(onClick = {
+                        try { inbox = SmsImporter.messagesOf(ctx, Sources.key(source), 90); picking = true; err = null }
+                        catch (e: SecurityException) { err = "SMS permission is missing" }
+                    }) { Text("Pick from this sender's messages") }
+                }
+                Text("3. What does it mean?", style = MaterialTheme.typography.bodySmall)
                 RuleKind.values().forEach { k ->
                     Row(Modifier.fillMaxWidth().clickable { kind = k }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(selected = kind == k, onClick = { kind = k })
@@ -457,11 +527,30 @@ private fun TeachDialog(onDismiss: () -> Unit, onSave: (SmsRule) -> Unit, initia
         },
         confirmButton = {
             TextButton(onClick = {
-                if (phrase.trim().length < 3) err = "Write at least 3 characters" else onSave(SmsRule(phrase.trim(), kind))
+                if (phrase.trim().length < 3) err = "Write at least 3 characters" else onSave(SmsRule(phrase.trim(), kind, source))
             }) { Text("Save rule") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+    if (showSamples) {
+        AlertDialog(
+            onDismissRequest = { showSamples = false },
+            title = { Text("Notifications from this app") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    if (samples.isEmpty()) Text("Nothing captured yet. A notification is kept here only after the app posts one.")
+                    samples.forEach { t ->
+                        Column(Modifier.fillMaxWidth().clickable { phrase = t; showSamples = false }.padding(vertical = 6.dp)) {
+                            Text(t.replace("\n", " ").take(160), style = MaterialTheme.typography.bodySmall)
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { showSamples = false }) { Text("Back") } }
+        )
+    }
     if (picking) {
         var q by remember { mutableStateOf("") }
         val list = (inbox ?: emptyList()).filter { q.isBlank() || it.body.contains(q, true) || it.address.contains(q, true) }

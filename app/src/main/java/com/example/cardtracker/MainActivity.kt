@@ -283,12 +283,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         pendingRestore = uri
     }
     var hasSms by remember { mutableStateOf(smsGranted(ctx)) }
+    var showSmsSenders by remember { mutableStateOf(false) }
+    var smsTeachScope by remember { mutableStateOf<String?>(null) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { hasSms = smsGranted(ctx) }
 
     val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         hasSms = smsGranted(ctx)
-        if (hasSms) vm.openImport()
+        if (hasSms) showSmsSenders = true
     }
 
     val snackbar = remember { SnackbarHostState() }
@@ -414,10 +416,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     Box {
                         TextButton(onClick = { topMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                         DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                            if (cardsMode != 2) DropdownMenuItem(text = { Text("Import SMS") }, onClick = {
+                            if (cardsMode != 2) DropdownMenuItem(text = { Text("SMS senders") }, onClick = {
                                 topMenu = false
-                                if (!hasSms) permLauncher.launch(SMS_PERMISSIONS)
-                                else { importDebitMode = cardsMode == 1; vm.openImport() }
+                                if (!hasSms) permLauncher.launch(SMS_PERMISSIONS) else showSmsSenders = true
                             })
                             DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
@@ -533,6 +534,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onLockChanged = onLockChanged,
                         onThemeChanged = onThemeChanged,
                         onRepairImport = { vm.runImportRepair() },
+                        onPickSms = { vm.openPick(it) },
                         toast = { vm.message.value = it }
                     )
                 }
@@ -841,21 +843,29 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             confirmButton = { TextButton(onClick = { hdrTarget = null }) { Text("Done") } }
         )
     }
-    senderList?.let { list ->
-        ImportDialog(
-            senders = list,
-            cards = if (importDebitMode) emptyList() else cards,
-            debitCards = if (importDebitMode) debitCards else emptyList(),
-            debitMode = importDebitMode,
-            otherUse = { addr ->
-                if (importDebitMode) SmsImporter.matchCards(cards, addr).takeIf { it.isNotEmpty() }?.let { l -> "Also used by credit card: " + l.joinToString { it.name } + ". You can still assign it to a debit card here." }
-                else SmsImporter.matchDebit(debitCards, addr).takeIf { it.isNotEmpty() }?.let { l -> "Also used by debit card: " + l.joinToString { it.name } + ". You can still assign it to a credit card here." }
-            },
-            onCancel = { vm.closeImport() },
-            onAddCard = { vm.closeImport(); if (importDebitMode) { editingDebit = null; showDebitDialog = true } else { editingCard = null; showCardDialog = true } },
-            onPickMessages = { vm.openPick(it) },
-            onConfirm = { mapping, days -> if (importDebitMode) vm.applyMappingAndImportDebit(mapping, days) else vm.applyMappingAndImport(mapping, days) }
-        )
+    if (showSmsSenders) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showSmsSenders = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                FullScreen("SMS senders", { showSmsSenders = false }) {
+                    SmsSendersPage({ vm.message.value = it }, { src -> smsTeachScope = src }, { vm.openPick(it) })
+                }
+            }
+        }
+    }
+    smsTeachScope?.let { src ->
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { smsTeachScope = null },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+                FullScreen("Message Learner", { smsTeachScope = null }) {
+                    MessageLearnerPage({ vm.message.value = it }, src, true)
+                }
+            }
+        }
     }
     pickData?.let { (sender, msgs) ->
         PickMessagesDialog(

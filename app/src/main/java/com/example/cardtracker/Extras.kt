@@ -392,6 +392,7 @@ fun SettingsDialog(
     onLockChanged: (Boolean) -> Unit,
     onThemeChanged: (Boolean) -> Unit = {},
     onRepairImport: () -> Unit = {},
+    onPickSms: (String) -> Unit = {},
     toast: (String) -> Unit
 ) {
     val ctx = LocalContext.current
@@ -401,12 +402,19 @@ fun SettingsDialog(
         if (ok) { Prefs.setReminders(ctx, true); reminders = true; Reminders.schedule(ctx) }
         else toast("Notifications are not allowed, reminders stay off")
     }
-    var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 3 Learned Merchants
-    androidx.activity.compose.BackHandler(enabled = rulesPage != 0) { rulesPage = if (rulesPage >= 2) 1 else 0 }
-    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }) { AppRulesPage({ rulesPage = 2 }, { rulesPage = 3 }) }
-    else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = 1 }) { MessageLearnerPage(toast) }
+    var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 3 Merchants, 4 Apps to read, 5 SMS senders
+    var learnerScope by remember { mutableStateOf<String?>(null) }
+    var backTo by remember { mutableStateOf(1) }
+    androidx.activity.compose.BackHandler(enabled = rulesPage != 0) { rulesPage = if (rulesPage >= 2) backTo else 0 }
+    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }, { backTo = 1; rulesPage = 3 }) }
+    else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = backTo }) { MessageLearnerPage(toast, learnerScope, learnerScope != null) }
     else if (rulesPage == 3) FullScreen("Merchants Categories", { rulesPage = 1 }) { LearnedMerchantsPage() }
+    else if (rulesPage == 4) FullScreen("Apps to read", { rulesPage = 0 }) { AppsToReadPage(toast) { src -> learnerScope = src; backTo = 4; rulesPage = 2 } }
+    else if (rulesPage == 5) FullScreen("SMS senders", { rulesPage = 0 }) { SmsSendersPage(toast, { src -> learnerScope = src; backTo = 5; rulesPage = 2 }, onPickSms) }
     else FullScreen("Settings", onClose) {
+        NotifAccessRow(toast)
+        SourceNavRow("Apps to read (${Prefs.notifOn(ctx).size})", "Which apps' notifications become expenses, and the card each one goes to.", { rulesPage = 4 })
+        SourceNavRow("SMS senders", "Which bank senders the app may read, and the cards their messages belong to.", { rulesPage = 5 })
         AppearanceAndCategories(onThemeChanged)
         AppRulesRow { rulesPage = 1 }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

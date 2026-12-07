@@ -126,6 +126,10 @@ interface PurchaseDao {
     /** Active purchases imported from one exact SMS. */
     @Query("SELECT * FROM purchases WHERE smsKey = :key AND deletedAt IS NULL")
     suspend fun byKey(key: String): List<Purchase>
+
+    /** Candidates for the cross-channel check: same amount, one of the nearby days. */
+    @Query("SELECT * FROM purchases WHERE amount = :amount AND purchaseDate IN (:dates)")
+    suspend fun byAmountDates(amount: Double, dates: List<String>): List<Purchase>
 }
 
 /** SMS keys of entries the user deleted forever, so imports never bring them back. */
@@ -236,6 +240,9 @@ interface TransferDao {
     @Update suspend fun update(t: Transfer)
     @Delete suspend fun delete(t: Transfer)
     @Query("SELECT * FROM transfers ORDER BY date DESC, id DESC") fun observeAll(): Flow<List<Transfer>>
+
+    @Query("SELECT * FROM transfers WHERE amount = :amount AND date IN (:dates)")
+    suspend fun byAmountDates(amount: Double, dates: List<String>): List<Transfer>
     @Query("SELECT * FROM transfers") suspend fun all(): List<Transfer>
     @Query("DELETE FROM transfers") suspend fun deleteAll()
 }
@@ -269,6 +276,10 @@ interface DebitDao {
     @Query("DELETE FROM debit_deposits") suspend fun deleteAllDeposits()
     @Query("SELECT * FROM debit_deposits WHERE cardId = :cardId AND amount = :amount AND date = :date")
     suspend fun similarDeposits(cardId: Int, amount: Double, date: String): List<DebitDeposit>
+
+    /** Candidates for the cross-channel check: same amount, one of the nearby days. */
+    @Query("SELECT * FROM debit_deposits WHERE amount = :amount AND date IN (:dates)")
+    suspend fun depositsByAmountDates(amount: Double, dates: List<String>): List<DebitDeposit>
 }
 
 @Entity(tableName = "recurring")
@@ -333,6 +344,10 @@ interface ExpenseDao {
 
     @Query("SELECT * FROM expenses WHERE amount = :amount AND date = :date AND LOWER(merchant) = LOWER(:merchant)")
     suspend fun similar(amount: Double, date: String, merchant: String): List<Expense>
+
+    /** Candidates for the cross-channel check: same amount, one of the nearby days. */
+    @Query("SELECT * FROM expenses WHERE amount = :amount AND date IN (:dates)")
+    suspend fun byAmountDates(amount: Double, dates: List<String>): List<Expense>
 }
 
 val MIGRATION_4_5 = object : Migration(4, 5) {

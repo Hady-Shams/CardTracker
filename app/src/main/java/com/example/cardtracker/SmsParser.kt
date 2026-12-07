@@ -167,6 +167,11 @@ data class ImportStats(
 object SmsImporter {
     enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE, DELETED }
 
+    /** One bank message on its way in: where it came from and how to recognise it again. */
+    data class Src(val channel: Char, val key: String, val body: String, val date: String, val keepText: Boolean) {
+        val text: String? get() = if (keepText) body else null
+    }
+
     private fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
 
     /** A card's smsSender can hold several senders separated by commas. */
@@ -188,6 +193,9 @@ object SmsImporter {
     fun matchDebit(cards: List<DebitCard>, sender: String): List<DebitCard> =
         cards.filter { senderMatches(it.smsSender.orEmpty().split(",").map { s -> s.trim() }.filter { s -> s.isNotEmpty() }, sender) }
 
+    /** The tick on the SMS senders screen. Absent means on, so an existing setup keeps importing. */
+    fun senderOff(ctx: Context, sender: String): Boolean = Prefs.smsOff(ctx).contains(Sources.sms(sender))
+
     private fun skipResult(body: String): Result {
         val lower = body.lowercase()
         return if (SmsParser.ignoreWords.any { lower.contains(it) }) Result.IGNORED else Result.UNPARSED
@@ -201,32 +209,70 @@ object SmsImporter {
         else -> ""
     }
 
-    private fun keyOf(sender: String, body: String, date: String) = (sender + "|" + body.trim() + "|" + date).hashCode().toString() + "-" + body.trim().length
-
     private fun dateOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
-    private suspend fun insertDebitExpense(ctx: Context, db: AppDatabase, debitCardId: Int?, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
-        val date = dateOf(millis)
-        val key = keyOf(sender, body, date)
-        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
-        val desc = parsed.merchant ?: "SMS purchase"
+    private fun Result.countsAsAdded() =
+        this == Result.ADDED || this == Result.ADDED_UNSURE || this == Result.ADDED_DEBIT || this == Result.ADDED_DEPOSIT
+
+    private fun bump(ctx: Context, channel: String, r: Result) {
+        Prefs.bumpCounts(
+            ctx, channel, 1,
+            if (r.countsAsAdded()) 1 else 0,
+            if (r == Result.UNPARSED || r == Result.NO_CARD) 1 else 0
+        )
+    }
+
+    /**
+     * The same charge arriving on the other channel: needs amount, card, kind, a merchant that
+     * agrees and a date within a day. Anything unknown means "not proven" and the row is kept.
+     */
+    private suspend fun crossDuplicate(db: AppDatabase, f: TxFacts): Boolean {
+        val dates = Dedupe.datesAround(f.date)
+        val rows = mutableListOf<TxFacts>()
+        db.purchaseDao().byAmountDates(f.amount, dates).forEach {
+            rows += TxFacts(it.amount, it.purchaseDate, it.description, "C:" + it.cardId, "CREDIT", Dedupe.channelOf(it.smsKey))
+        }
+        db.expenseDao().byAmountDates(f.amount, dates).forEach {
+            rows += TxFacts(it.amount, it.date, it.merchant, it.debitCardId?.let { id -> "D:$id" }, it.type, Dedupe.channelOf(it.smsKey))
+        }
+        db.debitDao().depositsByAmountDates(f.amount, dates).forEach {
+            rows += TxFacts(it.amount, it.date, it.label, "D:" + it.cardId, "DEPOSIT", Dedupe.channelOf(it.smsKey))
+        }
+        db.transferDao().byAmountDates(f.amount, dates).forEach {
+            rows += TxFacts(it.amount, it.date, it.note, it.fromRef, "TRANSFER", Dedupe.channelOf(it.smsKey))
+        }
+        return rows.any { Dedupe.sameCharge(it, f) }
+    }
+
+    /** Deleted forever, on either channel: the message key itself, or the charge's own signature. */
+    private suspend fun deletedAlready(db: AppDatabase, f: TxFacts, key: String): Boolean {
+        val dao = db.deletedSmsDao()
+        if (dao.has(key) > 0) return true
+        val dates = Dedupe.datesAround(f.date).toSet()
+        return dao.all().any { it.startsWith("C|") && Dedupe.sigMatches(it, f, dates) }
+    }
+
+    private suspend fun insertDebitExpense(ctx: Context, db: AppDatabase, debitCardId: Int?, parsed: ParsedTx, s: Src): Result {
+        val desc = parsed.merchant ?: if (s.channel == 'N') "Purchase" else "SMS purchase"
+        val facts = TxFacts(parsed.amount, s.date, desc, debitCardId?.let { "D:$it" }, "DEBIT", s.channel)
+        if (deletedAlready(db, facts, s.key)) return Result.DELETED
+        if (crossDuplicate(db, facts)) return Result.DUPLICATE
         val ed = db.expenseDao()
-        val same = ed.similar(parsed.amount, date, desc)
-        if (same.isNotEmpty()) {
-            val keyless = same.firstOrNull { it.smsKey == null }
-            if (keyless != null && same.none { it.smsKey == key }) ed.update(keyless.copy(smsKey = key, smsBody = body))
+        // A row typed by hand carries no message key: adopt it instead of adding a second one.
+        val keyless = ed.similar(parsed.amount, s.date, desc).firstOrNull { it.smsKey == null }
+        if (keyless != null) {
+            ed.update(keyless.copy(smsKey = s.key, smsBody = s.text))
             return Result.DUPLICATE
         }
-        val id = ed.insertIgnore(Expense(amount = parsed.amount, date = date, merchant = desc, category = Prefs.categoryFor(ctx, desc), type = "DEBIT", smsKey = key, debitCardId = debitCardId, smsBody = body))
+        val id = ed.insertIgnore(Expense(amount = parsed.amount, date = s.date, merchant = desc, category = Prefs.categoryFor(ctx, desc), type = "DEBIT", smsKey = s.key, debitCardId = debitCardId, smsBody = s.text))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
-    private suspend fun insertDeposit(db: AppDatabase, card: DebitCard, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
-        val date = dateOf(millis)
-        val key = keyOf(sender, body, date)
-        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
-        if (db.debitDao().similarDeposits(card.id, parsed.amount, date).isNotEmpty()) return Result.DUPLICATE
-        val id = db.debitDao().insertDeposit(DebitDeposit(cardId = card.id, amount = parsed.amount, date = date, label = "SMS deposit", smsKey = key, smsBody = body))
+    private suspend fun insertDeposit(db: AppDatabase, card: DebitCard, parsed: ParsedTx, s: Src): Result {
+        val facts = TxFacts(parsed.amount, s.date, if (s.channel == 'N') "Deposit" else "SMS deposit", "D:" + card.id, "DEPOSIT", s.channel)
+        if (deletedAlready(db, facts, s.key)) return Result.DELETED
+        if (crossDuplicate(db, facts)) return Result.DUPLICATE
+        val id = db.debitDao().insertDeposit(DebitDeposit(cardId = card.id, amount = parsed.amount, date = s.date, label = if (s.channel == 'N') "Deposit" else "SMS deposit", smsKey = s.key, smsBody = s.text))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEPOSIT
     }
 
@@ -234,44 +280,44 @@ object SmsImporter {
     fun isAtm(body: String, merchant: String?): Boolean =
         Regex("\\bATM\\b", RegexOption.IGNORE_CASE).containsMatchIn(body) || (merchant?.trim()?.startsWith("BNA", ignoreCase = true) == true)
 
-    private suspend fun insertAtmTransfer(db: AppDatabase, card: DebitCard, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
-        val date = dateOf(millis)
-        val key = keyOf(sender, body, date)
-        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
+    private suspend fun insertAtmTransfer(db: AppDatabase, card: DebitCard, parsed: ParsedTx, s: Src): Result {
         val desc = parsed.merchant ?: "ATM"
-        if (db.expenseDao().similar(parsed.amount, date, desc).isNotEmpty()) return Result.DUPLICATE
-        val id = db.transferDao().insert(Transfer(fromRef = "D:" + card.id, toRef = "CASH", amount = parsed.amount, date = date, note = "ATM " + desc, smsKey = key, smsBody = body))
+        val facts = TxFacts(parsed.amount, s.date, "ATM " + desc, "D:" + card.id, "TRANSFER", s.channel)
+        if (deletedAlready(db, facts, s.key)) return Result.DELETED
+        if (crossDuplicate(db, facts)) return Result.DUPLICATE
+        val id = db.transferDao().insert(Transfer(fromRef = "D:" + card.id, toRef = "CASH", amount = parsed.amount, date = s.date, note = "ATM " + desc, smsKey = s.key, smsBody = s.text))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
     /** A taught Transfer / Cash deposit / Card payment: money moves between accounts, it is never an expense. */
-    private suspend fun insertMove(db: AppDatabase, plan: RulePlan.Move, sender: String, body: String, millis: Long): Result {
-        val date = dateOf(millis)
-        val key = keyOf(sender, body, date)
-        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
-        val id = db.transferDao().insert(Transfer(fromRef = plan.fromRef, toRef = plan.toRef, amount = plan.amount, date = date, note = plan.note, smsKey = key, smsBody = body))
+    private suspend fun insertMove(db: AppDatabase, plan: RulePlan.Move, s: Src): Result {
+        val cardRef = if (plan.fromRef.startsWith("D:") || plan.fromRef.startsWith("C:")) plan.fromRef else plan.toRef
+        val facts = TxFacts(plan.amount, s.date, plan.note, cardRef, "TRANSFER", s.channel)
+        if (deletedAlready(db, facts, s.key)) return Result.DELETED
+        if (crossDuplicate(db, facts)) return Result.DUPLICATE
+        val id = db.transferDao().insert(Transfer(fromRef = plan.fromRef, toRef = plan.toRef, amount = plan.amount, date = s.date, note = plan.note, smsKey = s.key, smsBody = s.text))
         return if (id == -1L) Result.DUPLICATE else Result.ADDED_DEBIT
     }
 
     /** Message goes to this debit card: a purchase becomes a debit expense, money in becomes a deposit. */
-    private suspend fun toDebitCard(ctx: Context, db: AppDatabase, card: DebitCard, sender: String, body: String, millis: Long): Result {
-        val rule = SmsRules.match(ctx, body)
+    private suspend fun toDebitCard(ctx: Context, db: AppDatabase, card: DebitCard, rule: RuleKind?, s: Src): Result {
+        val body = s.body
         if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return Result.IGNORED
         val amt = SmsParser.amountOf(body)
         val l4 = SmsParser.last4Of(body)
         when (val plan = RulePlans.planFor(rule, body, "D:" + card.id)) {
             is RulePlan.Skip -> return Result.IGNORED
-            is RulePlan.Fee -> return insertDebitExpense(ctx, db, card.id, ParsedTx(plan.amount, plan.merchant, l4), sender, body, millis)
-            is RulePlan.Move -> return insertMove(db, plan, sender, body, millis)
+            is RulePlan.Fee -> return insertDebitExpense(ctx, db, card.id, ParsedTx(plan.amount, plan.merchant, l4), s)
+            is RulePlan.Move -> return insertMove(db, plan, s)
             null -> {}
         }
-        if (amt != null && rule == RuleKind.ATM) return insertAtmTransfer(db, card, ParsedTx(amt, SmsParser.parse(body)?.merchant, l4), sender, body, millis)
-        if (amt != null && rule == RuleKind.DEPOSIT) return if (card.depositsAdd) insertDeposit(db, card, ParsedTx(amt, null, l4), sender, body, millis) else Result.IGNORED
+        if (amt != null && rule == RuleKind.ATM) return insertAtmTransfer(db, card, ParsedTx(amt, SmsParser.parse(body)?.merchant, l4), s)
+        if (amt != null && rule == RuleKind.DEPOSIT) return if (card.depositsAdd) insertDeposit(db, card, ParsedTx(amt, null, l4), s) else Result.IGNORED
         val parsed = SmsParser.parse(body) ?: if (amt != null && rule == RuleKind.EXPENSE) ParsedTx(amt, null, l4) else null
-        val r = if (parsed != null && isAtm(body, parsed.merchant)) insertAtmTransfer(db, card, parsed, sender, body, millis)
-        else if (parsed != null) insertDebitExpense(ctx, db, card.id, parsed, sender, body, millis) else {
+        val r = if (parsed != null && isAtm(body, parsed.merchant)) insertAtmTransfer(db, card, parsed, s)
+        else if (parsed != null) insertDebitExpense(ctx, db, card.id, parsed, s) else {
             val dep = SmsParser.parseDeposit(body)
-            if (dep != null) (if (card.depositsAdd) insertDeposit(db, card, dep, sender, body, millis) else Result.IGNORED) else skipResult(body)
+            if (dep != null) (if (card.depositsAdd) insertDeposit(db, card, dep, s) else Result.IGNORED) else skipResult(body)
         }
         return r
     }
@@ -283,23 +329,20 @@ object SmsImporter {
         db.debitDao().update(c.copy(startBalance = c.startBalance + (balance - cur)))
     }
 
-    private suspend fun insertCredit(ctx: Context, db: AppDatabase, card: Card, parsed: ParsedTx, sender: String, body: String, millis: Long): Result {
-        if (parsed.debit) return insertDebitExpense(ctx, db, null, parsed, sender, body, millis)
-        val date = dateOf(millis)
-        val key = keyOf(sender, body, date)
-        if (db.deletedSmsDao().has(key) > 0) return Result.DELETED
-        val desc = parsed.merchant ?: "SMS purchase"
-        val cat = Prefs.categoryFor(ctx, desc)
-        // Already imported earlier (also catches old rows without a key, and rows in the Trash)?
-        val same = db.purchaseDao().similar(parsed.amount, date, desc)
-        if (same.any { it.smsKey == key }) return Result.DUPLICATE
-        val keyless = same.firstOrNull { it.smsKey == null }
+    private suspend fun insertCredit(ctx: Context, db: AppDatabase, card: Card, parsed: ParsedTx, s: Src): Result {
+        val desc = parsed.merchant ?: if (s.channel == 'N') "Purchase" else "SMS purchase"
+        val facts = TxFacts(parsed.amount, s.date, desc, "C:" + card.id, "CREDIT", s.channel)
+        if (deletedAlready(db, facts, s.key)) return Result.DELETED
+        if (crossDuplicate(db, facts)) return Result.DUPLICATE
+        // A row typed by hand carries no message key: adopt it instead of adding a second one.
+        val keyless = db.purchaseDao().similar(parsed.amount, s.date, desc).firstOrNull { it.smsKey == null }
         if (keyless != null) {
-            db.purchaseDao().update(keyless.copy(smsKey = key, smsBody = body))
+            db.purchaseDao().update(keyless.copy(smsKey = s.key, smsBody = s.text))
             return Result.DUPLICATE
         }
+        val cat = Prefs.categoryFor(ctx, desc)
         val id = db.purchaseDao().insertIgnore(
-            Purchase(cardId = card.id, amount = parsed.amount, purchaseDate = date, description = desc, category = cat, smsKey = key, smsBody = body)
+            Purchase(cardId = card.id, amount = parsed.amount, purchaseDate = s.date, description = desc, category = cat, smsKey = s.key, smsBody = s.text)
         )
         return if (id == -1L) Result.DUPLICATE else Result.ADDED
     }
@@ -308,11 +351,18 @@ object SmsImporter {
      *  Debit wins whenever the message's last 4 belong to any debit card, or the text says debit - a debit SMS never lands on credit. */
     suspend fun handle(ctx: Context, sender: String, body: String, millis: Long, live: Boolean = false): Result {
         val db = AppDatabase.get(ctx)
+        val r = handleInner(ctx, db, sender, body, millis, live)
+        bump(ctx, "sms", r)
+        return r
+    }
+
+    private suspend fun handleInner(ctx: Context, db: AppDatabase, sender: String, body: String, millis: Long, live: Boolean): Result {
+        if (senderOff(ctx, sender)) return Result.IGNORED
         val credit = matchCards(db.cardDao().all(), sender)
         val allDebits = db.debitDao().all()
         val debits = matchDebit(allDebits, sender)
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
-        val rule = SmsRules.match(ctx, body)
+        val rule = SmsRules.match(ctx, body, Sources.sms(sender))
         if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return Result.IGNORED
         val l4 = SmsParser.last4Of(body)
         val parsed = if (rule == RuleKind.FEE) SmsParser.amountOf(body)?.let { ParsedTx(it, RulePlans.FEE_NAME, l4, SmsParser.isDebit(body)) }
@@ -331,9 +381,10 @@ object SmsImporter {
             credit.isEmpty() -> debits.first()
             else -> null
         }
+        val s = Src('S', Dedupe.replaySmsKey(sender, body, dateOf(millis)), body, dateOf(millis), true)
         if (toDebit != null) {
             if (live && !toDebit.autoImport) return Result.IGNORED
-            val r = toDebitCard(ctx, db, toDebit, sender, body, millis)
+            val r = toDebitCard(ctx, db, toDebit, rule, s)
             val bal = SmsParser.balanceOf(body)
             if (bal != null && (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT)) syncBalance(db, toDebit.id, bal)
             return r
@@ -342,16 +393,77 @@ object SmsImporter {
         // Several cards from the same sender: pick by last 4 digits when the message has them.
         val card = creditByL4 ?: credit.firstOrNull { it.last4 == null } ?: credit.first()
         if (live && !card.autoImport) return Result.IGNORED
-        val r = insertCredit(ctx, db, card, parsed, sender, body, millis)
+        val r = insertCredit(ctx, db, card, parsed, s)
         // No digits and no debit words while a debit card shares this sender: added on credit, but flag it in the report.
         val unsure = r == Result.ADDED && l4 == null && !wordDebit && debits.isNotEmpty()
         return if (unsure) Result.ADDED_UNSURE else r
     }
 
+    /** A notification from a ticked app: the card comes from the app's own mapping, never from the text. */
+    suspend fun handleNotification(ctx: Context, pkg: String, notifKey: String, body: String, millis: Long): Result {
+        val db = AppDatabase.get(ctx)
+        val date = dateOf(millis)
+        val s = Src('N', Dedupe.replayNotifKey(pkg, notifKey, body, date), body, date, false)
+        val cardRef = Prefs.notifCards(ctx)[pkg]
+        val r = if (cardRef == null) Result.NO_CARD else {
+            val rule = SmsRules.match(ctx, body, Sources.app(pkg))
+            if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) Result.IGNORED
+            else {
+                val l4 = SmsParser.last4Of(body)
+                val byDigits = l4?.let { digits ->
+                    db.cardDao().all().firstOrNull { it.last4 == digits }?.let { "C:" + it.id }
+                        ?: db.debitDao().all().firstOrNull { it.last4 == digits }?.let { "D:" + it.id }
+                }
+                // Digits in the text that point at another card: skip rather than book it on the wrong one.
+                if (byDigits != null && byDigits != cardRef) Result.IGNORED
+                else writeToCard(ctx, db, cardRef, rule, body, l4, s)
+            }
+        }
+        bump(ctx, "notif", r)
+        return r
+    }
+
+    /** Writes a message onto one known card, credit or debit. */
+    private suspend fun writeToCard(ctx: Context, db: AppDatabase, cardRef: String, rule: RuleKind?, body: String, l4: String?, s: Src): Result {
+        val amt = SmsParser.amountOf(body)
+        when (val plan = RulePlans.planFor(rule, body, cardRef)) {
+            is RulePlan.Skip -> return Result.IGNORED
+            is RulePlan.Fee -> return if (cardRef.startsWith("D:")) {
+                val c = db.debitDao().all().firstOrNull { "D:" + it.id == cardRef } ?: return Result.NO_CARD
+                insertDebitExpense(ctx, db, c.id, ParsedTx(plan.amount, plan.merchant, l4), s)
+            } else {
+                val c = db.cardDao().all().firstOrNull { "C:" + it.id == cardRef } ?: return Result.NO_CARD
+                insertCredit(ctx, db, c, ParsedTx(plan.amount, plan.merchant, l4), s)
+            }
+            is RulePlan.Move -> return insertMove(db, plan, s)
+            null -> {}
+        }
+        if (cardRef.startsWith("D:")) {
+            val card = db.debitDao().all().firstOrNull { "D:" + it.id == cardRef } ?: return Result.NO_CARD
+            if (amt != null && rule == RuleKind.ATM) return insertAtmTransfer(db, card, ParsedTx(amt, SmsParser.parse(body)?.merchant, l4), s)
+            if (amt != null && rule == RuleKind.DEPOSIT) return if (card.depositsAdd) insertDeposit(db, card, ParsedTx(amt, null, l4), s) else Result.IGNORED
+            val parsed = SmsParser.parse(body) ?: if (amt != null && rule == RuleKind.EXPENSE) ParsedTx(amt, null, l4) else null
+            val r = when {
+                parsed == null -> {
+                    val dep = SmsParser.parseDeposit(body)
+                    if (dep != null && card.depositsAdd) insertDeposit(db, card, dep, s) else skipResult(body)
+                }
+                isAtm(body, parsed.merchant) -> insertAtmTransfer(db, card, parsed, s)
+                else -> insertDebitExpense(ctx, db, card.id, parsed, s)
+            }
+            val bal = SmsParser.balanceOf(body)
+            if (bal != null && (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT)) syncBalance(db, card.id, bal)
+            return r
+        }
+        val card = db.cardDao().all().firstOrNull { "C:" + it.id == cardRef } ?: return Result.NO_CARD
+        val parsed = SmsParser.parse(body) ?: if (amt != null && rule == RuleKind.EXPENSE) ParsedTx(amt, null, l4) else null
+        return if (parsed == null) skipResult(body) else insertCredit(ctx, db, card, parsed, s)
+    }
+
     private fun ImportStats.with(r: Result, text: String): ImportStats {
         val sk = if (r == Result.UNPARSED || r == Result.IGNORED || r == Result.NO_CARD || r == Result.DELETED) skipped + SkippedMsg(text.take(120), reasonOf(r, text)) else skipped
         val wn = if (r == Result.ADDED_UNSURE) warnings + SkippedMsg(text.take(120), "No card digits in the message - saved on credit") else warnings
-        val amtAdded = if (r == Result.ADDED || r == Result.ADDED_UNSURE || r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT)
+        val amtAdded = if (r.countsAsAdded())
             SmsParser.amountOf(text)?.let { addedAmounts + it } ?: addedAmounts else addedAmounts
         return when (r) {
             Result.ADDED_UNSURE -> copy(scanned = scanned + 1, added = added + 1, creditAdded = creditAdded + 1, warnings = wn, addedAmounts = amtAdded)
@@ -366,13 +478,14 @@ object SmsImporter {
         }
     }
 
-    /** Manual path: the user picked the messages and the card. */
+    /** Manual path: the user picked the messages and the card. His pick wins over the sender switch. */
     suspend fun importMessages(ctx: Context, card: Card, msgs: List<SmsMsg>): ImportStats {
         val db = AppDatabase.get(ctx)
         var st = ImportStats()
         for (m in msgs) {
             val parsed = SmsParser.parse(m.body)
-            val r = if (parsed == null) skipResult(m.body) else insertCredit(ctx, db, card, parsed, m.address, m.body, m.date)
+            val s = Src('S', Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)), m.body, dateOf(m.date), true)
+            val r = if (parsed == null) skipResult(m.body) else insertCredit(ctx, db, card, parsed, s)
             st = st.with(r, m.body)
         }
         return st
@@ -389,7 +502,9 @@ object SmsImporter {
                 st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Other card ending $l4"))
                 continue
             }
-            val r = toDebitCard(ctx, db, card, m.address, m.body, m.date)
+            val s = Src('S', Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)), m.body, dateOf(m.date), true)
+            val rule = SmsRules.match(ctx, m.body, Sources.sms(m.address))
+            val r = toDebitCard(ctx, db, card, rule, s)
             if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT || r == Result.DUPLICATE) SmsParser.balanceOf(m.body)?.let { lastBal = it }
             st = st.with(r, m.body)
         }
@@ -405,12 +520,18 @@ object SmsImporter {
         var lastBal: Double? = null
         for (m in readInbox(ctx, days)) {
             if (!senderMatches(entries, m.address)) { st = st.copy(otherSenders = st.otherSenders + 1); continue }
+            if (senderOff(ctx, m.address)) {
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Sender switched off"))
+                continue
+            }
             val l4 = SmsParser.last4Of(m.body)
             if (l4 != null && card.last4 != null && l4 != card.last4) {
                 st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Other card ending $l4"))
                 continue
             }
-            val r = toDebitCard(ctx, db, card, m.address, m.body, m.date)
+            val s = Src('S', Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)), m.body, dateOf(m.date), true)
+            val rule = SmsRules.match(ctx, m.body, Sources.sms(m.address))
+            val r = toDebitCard(ctx, db, card, rule, s)
             if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT || r == Result.DUPLICATE) SmsParser.balanceOf(m.body)?.let { lastBal = it }
             st = st.with(r, m.body)
         }
@@ -471,6 +592,10 @@ object SmsImporter {
         for (m in readInbox(ctx, days)) {
             val matched = matchDebit(debits, m.address)
             if (matched.isEmpty()) { st = st.copy(otherSenders = st.otherSenders + 1); continue }
+            if (senderOff(ctx, m.address)) {
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Sender switched off"))
+                continue
+            }
             val l4 = SmsParser.last4Of(m.body)
             val card: DebitCard? = if (l4 == null) matched.first()
             else matched.firstOrNull { it.last4 == l4 } ?: matched.firstOrNull { it.last4 == null }
@@ -479,7 +604,9 @@ object SmsImporter {
                 st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), why))
                 continue
             }
-            val r = toDebitCard(ctx, db, card, m.address, m.body, m.date)
+            val s = Src('S', Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)), m.body, dateOf(m.date), true)
+            val rule = SmsRules.match(ctx, m.body, Sources.sms(m.address))
+            val r = toDebitCard(ctx, db, card, rule, s)
             if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT || r == Result.DUPLICATE) SmsParser.balanceOf(m.body)?.let { lastBal[card.id] = it }
             st = st.with(r, m.body)
         }
@@ -493,6 +620,10 @@ object SmsImporter {
         val debits = db.debitDao().all()
         var st = ImportStats()
         for (m in readInbox(ctx, days)) {
+            if (senderOff(ctx, m.address)) {
+                st = st.copy(scanned = st.scanned + 1, ignored = st.ignored + 1, skipped = st.skipped + SkippedMsg(m.body.take(120), "Sender switched off"))
+                continue
+            }
             val l4 = SmsParser.last4Of(m.body)
             val toDebit = (l4 != null && debits.any { it.last4 == l4 }) ||
                 (l4 == null && SmsParser.isDebit(m.body) && matchDebit(debits, m.address).isNotEmpty())
@@ -524,12 +655,14 @@ object SmsImporter {
             val byL4 = allDebits.firstOrNull { l4 != null && it.last4 == l4 }
             val byWord = if (wordDebit) matchDebit(allDebits, m.address).firstOrNull() ?: allDebits.singleOrNull() else null
             val target = byL4 ?: byWord ?: continue
-            val key = keyOf(m.address, m.body, dateOf(m.date))
+            val key = Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date))
             if (db.deletedSmsDao().has(key) > 0) continue
             val wrong = db.purchaseDao().byKey(key)
             if (wrong.isEmpty()) continue
             wrong.forEach { db.purchaseDao().update(it.copy(deletedAt = System.currentTimeMillis())); moved++ }
-            val r = toDebitCard(ctx, db, target, m.address, m.body, m.date)
+            val s = Src('S', key, m.body, dateOf(m.date), true)
+            val rule = SmsRules.match(ctx, m.body, Sources.sms(m.address))
+            val r = toDebitCard(ctx, db, target, rule, s)
             if (r == Result.ADDED_DEBIT || r == Result.ADDED_DEPOSIT) imported++
         }
         return moved to imported
@@ -537,7 +670,7 @@ object SmsImporter {
 
     /** Finds the original text of an SMS already on the phone by its stored key (for rows imported before the text was saved). */
     fun findBodyByKey(ctx: Context, key: String, days: Int = 370): String? {
-        for (m in readInbox(ctx, days)) if (keyOf(m.address, m.body, dateOf(m.date)) == key) return m.body
+        for (m in readInbox(ctx, days)) if (Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)) == key) return m.body
         return null
     }
 }
