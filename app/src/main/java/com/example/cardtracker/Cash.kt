@@ -224,12 +224,19 @@ fun TransferDialog(
                 }
                 if (lockFrom && !fromCredit) {
                     val others = toOptionsFor(from).filter { it.startsWith("D:") }
-                    if (others.isNotEmpty()) {
-                        Text("To another debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Chips(others, to) { to = it }
+                    if (from == "CASH") {
+                        if (others.isNotEmpty()) {
+                            Text("Debit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Chips(others, to) { to = it }
+                        }
+                    } else {
+                        if (others.isNotEmpty()) {
+                            Text("To another debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Chips(others, to) { to = it }
+                        }
+                        Text("To cash", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Chips(listOf("CASH"), to) { to = it }
                     }
-                    Text("To cash", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Chips(listOf("CASH"), to) { to = it }
                 } else {
                     Text(if (lockFrom) "To a debit card" else "To", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val pickTo: (String) -> Unit = { to = it }

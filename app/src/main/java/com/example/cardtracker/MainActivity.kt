@@ -762,7 +762,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null,
             onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null,
-            lockFrom = t == null && preset != null && preset != "CASH")
+            lockFrom = t == null && preset != null)
         else CashMoveDialog(t, kind == 1, cashBalance = cashBalanceOf(cashStart, expenses, transfers), onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)
