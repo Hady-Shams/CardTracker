@@ -580,6 +580,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onSetBalance = { v, cur -> vm.setCashBalance(v, cur) },
                     onAddExpense = { expenseLocked = true; expenseTarget = null to "CASH" },
                     onDeposit = { transferTarget = Triple(null, null, 1) },
+                    onTransfer = { transferTarget = Triple(null, "CASH", 0) },
                     onOpenExpense = { expenseTarget = it to it.type },
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
@@ -697,16 +698,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         androidx.compose.material3.FilterChip(payer == "none", { payer = "none" }, { Text("None") })
                     }
-                    if (debitCards.isNotEmpty()) {
-                        Text("Debit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            debitCards.forEach { d -> androidx.compose.material3.FilterChip(payer == "D:" + d.id, { payer = "D:" + d.id }, { Text(d.name + (d.last4?.let { " $it" } ?: "")) }) }
-                        }
-                    }
                     if (otherCredit.isNotEmpty()) {
                         Text("Credit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             otherCredit.forEach { c -> androidx.compose.material3.FilterChip(payer == "C:" + c.id, { payer = "C:" + c.id }, { Text(c.label) }) }
+                        }
+                    }
+                    if (debitCards.isNotEmpty()) {
+                        Text("Debit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            debitCards.forEach { d -> androidx.compose.material3.FilterChip(payer == "D:" + d.id, { payer = "D:" + d.id }, { Text(d.name + (d.last4?.let { " $it" } ?: "")) }) }
                         }
                     }
                     if (payer.startsWith("C:")) {
@@ -755,13 +756,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     transferTarget?.let { (t, preset, kind) ->
         val done = { transferTarget = null; transferPresetTo = null }
-        if (kind == 0) TransferDialog(t, preset, cards, debitCards, invests = investAccounts, presetTo = transferPresetTo, onDismiss = done,
+        if (kind == 0) TransferDialog(t, preset, cards, debitCards, invests = investAccounts, presetTo = transferPresetTo,
+            cashBalance = cashBalanceOf(cashStart, expenses, transfers), onDismiss = done,
             onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onToExpense = if (t != null && t.smsKey != null && t.toRef == "CASH") { { vm.transferToExpense(t); done() } } else null,
             onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null,
-            lockFrom = t == null && preset != null)
-        else CashMoveDialog(t, kind == 1, onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
+            lockFrom = t == null && preset != null && preset != "CASH")
+        else CashMoveDialog(t, kind == 1, cashBalance = cashBalanceOf(cashStart, expenses, transfers), onDismiss = done, onSave = { vm.saveTransfer(t, it); done() },
             onDelete = if (t != null) { { vm.deleteTransfer(t); done() } } else null,
             onArchive = if (t != null) ({ vm.setTransferArchived(t, !t.archived); done() }) else null)
     }
@@ -774,7 +776,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onDelete = if (cur != null) { { vm.deleteDebitCard(cur); showDebitDialog = false } } else null)
     }
     depositTarget?.let { (c, d) ->
-        DepositDialog(c, d, onDismiss = { depositTarget = null }, onSave = { vm.saveDeposit(it); depositTarget = null },
+        DepositDialog(c, d, cashBalance = cashBalanceOf(cashStart, expenses, transfers),
+            onSaveTransfer = { vm.saveTransfer(null, it); depositTarget = null },
+            onDismiss = { depositTarget = null }, onSave = { vm.saveDeposit(it); depositTarget = null },
             onDelete = if (d != null) { { vm.deleteDeposit(d); depositTarget = null } } else null,
             onArchive = if (d != null) ({ vm.saveDeposit(d.copy(archived = !d.archived)); depositTarget = null }) else null)
     }

@@ -67,7 +67,7 @@ fun CashPage(
     expenses: List<Expense>, transfers: List<Transfer>, start: Double,
     credits: List<Card>, debits: List<DebitCard>,
     onSetBalance: (Double, Double) -> Unit,
-    onAddExpense: () -> Unit, onDeposit: () -> Unit,
+    onAddExpense: () -> Unit, onDeposit: () -> Unit, onTransfer: () -> Unit,
     onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
@@ -85,6 +85,7 @@ fun CashPage(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = onAddExpense, shape = RoundedCornerShape(20.dp)) { Text("+ Expense") }
             OutlinedButton(onClick = onDeposit, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
+            OutlinedButton(onClick = onTransfer, shape = RoundedCornerShape(20.dp)) { Text("Transfer") }
         }
         M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -129,7 +130,7 @@ fun CashPage(
 
 /** Deposit into cash from outside, or withdrawal of cash to outside. */
 @Composable
-fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
+fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null, cashBalance: Double = 0.0) {
     var amount by remember { mutableStateOf(initial?.amount?.let { numT(it) } ?: "") }
     var note by remember { mutableStateOf(initial?.note ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
@@ -140,6 +141,12 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                if (initial == null && !deposit) {
+                    val a0 = amount.replace(",", "").toDoubleOrNull()
+                    if (a0 != null && a0 > 0 && a0 > cashBalance)
+                        Text("Cash on hand is EGP " + amtShort(cashBalance) + ". This leaves cash at " + amtShort(cashBalance - a0) + ".",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 Field("Note", note) { note = it }
                 DateField("Date", date, false) { date = it }
                 if (error) Text("Please check the amount", color = MaterialTheme.colorScheme.error)
@@ -162,7 +169,7 @@ fun CashMoveDialog(initial: Transfer?, deposit: Boolean, onDismiss: () -> Unit, 
 fun TransferDialog(
     initial: Transfer?, presetFrom: String?, credits: List<Card>, debits: List<DebitCard>,
     onDismiss: () -> Unit, onSave: (Transfer) -> Unit, onDelete: (() -> Unit)?, onToExpense: (() -> Unit)?, onArchive: (() -> Unit)? = null, lockFrom: Boolean = false,
-    invests: List<InvestAccount> = emptyList(), presetTo: String? = null
+    invests: List<InvestAccount> = emptyList(), presetTo: String? = null, cashBalance: Double = 0.0
 ) {
     val fawry = debits.firstOrNull { it.last4 == "0297" } ?: debits.firstOrNull { it.name.contains("fawry", true) } ?: debits.firstOrNull()
     val investRefs = invests.filter { !it.archived || it.id.toString() == initial?.fromRef?.removePrefix("I:") || it.id.toString() == initial?.toRef?.removePrefix("I:") }.map { "I:" + it.id }
@@ -188,6 +195,13 @@ fun TransferDialog(
             options.forEach { o -> FilterChip(sel == o, { onPick(o) }, { Text(refLabel(o, credits, debits)) }) }
         }
     }
+    @Composable fun ChipGroup(label: String?, options: List<String>, sel: String, onPick: (String) -> Unit) {
+        if (options.isEmpty()) return
+        if (label != null) Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Chips(options, sel, onPick)
+    }
+    fun cardTypeRows(opts: List<String>): Triple<List<String>, List<String>, List<String>> =
+        Triple(opts.filter { it.startsWith("C:") }, opts.filter { it.startsWith("D:") }, opts.filter { it == "CASH" || it.startsWith("I:") })
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Transfer" else "Edit transfer") },
@@ -195,7 +209,19 @@ fun TransferDialog(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (lockFrom) Text("From: " + refLabel(from, credits, debits), fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
                 else Text("From", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                if (!lockFrom) Chips(fromOptions, from) { from = it; if (it == to || (it.startsWith("C:") && !to.startsWith("D:")) || (it.startsWith("I:") && to.startsWith("I:"))) to = defaultTo(it); feeEdited = false; pct = if (it.startsWith("C:")) "1" else "0" }
+                if (!lockFrom) {
+                    val pickFrom: (String) -> Unit = { it ->
+                        from = it
+                        if (it == to || (it.startsWith("C:") && !to.startsWith("D:")) || (it.startsWith("I:") && to.startsWith("I:"))) to = defaultTo(it)
+                        feeEdited = false
+                        pct = if (it.startsWith("C:")) "1" else "0"
+                    }
+                    val (fromCredits, fromDebits, fromOther) = cardTypeRows(fromOptions)
+                    val headedFrom = fromCredits.isNotEmpty() && fromDebits.isNotEmpty()
+                    ChipGroup(if (headedFrom) "Credit" else null, fromCredits, from, pickFrom)
+                    ChipGroup(if (headedFrom) "Debit" else null, fromDebits, from, pickFrom)
+                    ChipGroup(null, fromOther, from, pickFrom)
+                }
                 if (lockFrom && !fromCredit) {
                     val others = toOptionsFor(from).filter { it.startsWith("D:") }
                     if (others.isNotEmpty()) {
@@ -206,9 +232,17 @@ fun TransferDialog(
                     Chips(listOf("CASH"), to) { to = it }
                 } else {
                     Text(if (lockFrom) "To a debit card" else "To", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Chips(toOptionsFor(from), to) { to = it }
+                    val pickTo: (String) -> Unit = { to = it }
+                    val (toCredits, toDebits, toOther) = cardTypeRows(toOptionsFor(from))
+                    val headedTo = toCredits.isNotEmpty() && toDebits.isNotEmpty()
+                    ChipGroup(if (headedTo) "Credit" else null, toCredits, to, pickTo)
+                    ChipGroup(if (headedTo) "Debit" else null, toDebits, to, pickTo)
+                    ChipGroup(null, toOther, to, pickTo)
                 }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                if (initial == null && from == "CASH" && amt != null && amt > 0 && amt > cashBalance)
+                    Text("Cash on hand is EGP " + amtShort(cashBalance) + ". This leaves cash at " + amtShort(cashBalance - amt) + ".",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 if (fromCredit) {
                     Field("Fee % (editable)", pct, KeyboardType.Decimal) { pct = it; feeEdited = false }
                     Field("Fee", if (feeEdited) feeText else numT(fee), KeyboardType.Decimal) { feeText = it; feeEdited = true }

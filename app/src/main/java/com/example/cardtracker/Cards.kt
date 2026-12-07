@@ -742,17 +742,30 @@ fun ImportReportDialog(st: ImportStats, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit, onSave: (DebitDeposit) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null) {
+fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit, onSave: (DebitDeposit) -> Unit, onDelete: (() -> Unit)?, onArchive: (() -> Unit)? = null,
+                  cashBalance: Double = 0.0, onSaveTransfer: ((Transfer) -> Unit)? = null) {
     var amount by remember { mutableStateOf(initial?.amount?.let { num(it) } ?: "") }
     var label by remember { mutableStateOf(initial?.label ?: "") }
     var date by remember { mutableStateOf(initial?.date ?: java.time.LocalDate.now().toString()) }
     var error by remember { mutableStateOf(false) }
+    var fromCash by remember { mutableStateOf(initial == null && onSaveTransfer != null) }
+    val amt = amount.replace(",", "").toDoubleOrNull()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "Add deposit to ${card.name}" else "Edit deposit") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (initial == null && onSaveTransfer != null) {
+                    Text("From", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(fromCash, { fromCash = true }, { Text("Cash") })
+                        FilterChip(!fromCash, { fromCash = false }, { Text("Outside") })
+                    }
+                }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                if (fromCash && amt != null && amt > 0 && amt > cashBalance)
+                    Text("Cash on hand is EGP " + amtShort(cashBalance) + ". This leaves cash at " + amtShort(cashBalance - amt) + ".",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 Field("Note (salary, transfer...)", label) { label = it }
                 DateField("Date", date, false) { date = it }
                 if (error) Text("Please check the amount", color = MaterialTheme.colorScheme.error)
@@ -764,6 +777,7 @@ fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit
             TextButton(onClick = {
                 val a = amount.replace(",", "").toDoubleOrNull()
                 if (a == null || a <= 0) error = true
+                else if (fromCash && onSaveTransfer != null) onSaveTransfer(Transfer(fromRef = "CASH", toRef = "D:" + card.id, amount = a, date = date, note = label.trim()))
                 else onSave(DebitDeposit(id = initial?.id ?: 0, cardId = card.id, amount = a, date = date, label = label.trim(), smsKey = initial?.smsKey))
             }) { Text("Save") }
         },

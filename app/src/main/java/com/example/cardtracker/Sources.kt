@@ -195,6 +195,13 @@ private fun SourceRow(
     HorizontalDivider()
 }
 
+/** Small header that groups a card list by type, credit first. */
+@Composable
+private fun CardGroupHeader(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 2.dp))
+}
+
 /** Pick the one card an app's notifications go to. */
 @Composable
 private fun CardChoiceDialog(
@@ -213,18 +220,24 @@ private fun CardChoiceDialog(
                     RadioButton(selected = current == null, onClick = { onPick(null) })
                     Text("No card (nothing is saved)")
                 }
-                cards.forEach { c ->
-                    val ref = "C:" + c.id
-                    Row(Modifier.fillMaxWidth().clickable { onPick(ref) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = current == ref, onClick = { onPick(ref) })
-                        Text(c.name + (c.last4?.let { l -> " " + l } ?: ""))
+                if (cards.isNotEmpty()) {
+                    CardGroupHeader("Credit")
+                    cards.forEach { c ->
+                        val ref = "C:" + c.id
+                        Row(Modifier.fillMaxWidth().clickable { onPick(ref) }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = current == ref, onClick = { onPick(ref) })
+                            Text(c.name + (c.last4?.let { l -> " " + l } ?: ""))
+                        }
                     }
                 }
-                debits.forEach { d ->
-                    val ref = "D:" + d.id
-                    Row(Modifier.fillMaxWidth().clickable { onPick(ref) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = current == ref, onClick = { onPick(ref) })
-                        Text(d.name + (d.last4?.let { l -> " " + l } ?: "") + "  (debit)")
+                if (debits.isNotEmpty()) {
+                    CardGroupHeader("Debit")
+                    debits.forEach { d ->
+                        val ref = "D:" + d.id
+                        Row(Modifier.fillMaxWidth().clickable { onPick(ref) }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = current == ref, onClick = { onPick(ref) })
+                            Text(d.name + (d.last4?.let { l -> " " + l } ?: ""))
+                        }
                     }
                 }
             }
@@ -486,18 +499,29 @@ private fun MultiCardDialog(
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Tick every card this sender's messages can be about. When a message carries the card's last 4, that decides.", style = MaterialTheme.typography.bodySmall)
-                cards.forEach { c ->
-                    val ref = "C:" + c.id
-                    Row(Modifier.fillMaxWidth().clickable { if (picked.contains(ref)) picked.remove(ref) else picked.add(ref) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = picked.contains(ref), onCheckedChange = { on -> if (on) picked.add(ref) else picked.remove(ref) })
-                        Text(c.name + (c.last4?.let { l -> " " + l } ?: ""))
+                Row(Modifier.fillMaxWidth().clickable { picked.clear() }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = picked.isEmpty(), onCheckedChange = { picked.clear() })
+                    Text("No card (nothing is saved)")
+                }
+                HorizontalDivider()
+                if (cards.isNotEmpty()) {
+                    CardGroupHeader("Credit")
+                    cards.forEach { c ->
+                        val ref = "C:" + c.id
+                        Row(Modifier.fillMaxWidth().clickable { if (picked.contains(ref)) picked.remove(ref) else picked.add(ref) }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = picked.contains(ref), onCheckedChange = { on -> if (on) picked.add(ref) else picked.remove(ref) })
+                            Text(c.name + (c.last4?.let { l -> " " + l } ?: ""))
+                        }
                     }
                 }
-                debits.forEach { d ->
-                    val ref = "D:" + d.id
-                    Row(Modifier.fillMaxWidth().clickable { if (picked.contains(ref)) picked.remove(ref) else picked.add(ref) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = picked.contains(ref), onCheckedChange = { on -> if (on) picked.add(ref) else picked.remove(ref) })
-                        Text(d.name + (d.last4?.let { l -> " " + l } ?: "") + "  (debit)")
+                if (debits.isNotEmpty()) {
+                    CardGroupHeader("Debit")
+                    debits.forEach { d ->
+                        val ref = "D:" + d.id
+                        Row(Modifier.fillMaxWidth().clickable { if (picked.contains(ref)) picked.remove(ref) else picked.add(ref) }, verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = picked.contains(ref), onCheckedChange = { on -> if (on) picked.add(ref) else picked.remove(ref) })
+                            Text(d.name + (d.last4?.let { l -> " " + l } ?: ""))
+                        }
                     }
                 }
             }
