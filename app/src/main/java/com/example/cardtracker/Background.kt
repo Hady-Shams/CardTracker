@@ -58,6 +58,28 @@ object Prefs {
         p(c).edit().putString("shopGroups", org.json.JSONObject(m).toString()).apply()
     fun sortNewest(c: Context): Boolean = p(c).getBoolean("sort_newest", true)
     fun setSortNewest(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest", v).apply()
+    /** Manual order for one Plan section ("budget" or "recurring"): row key -> position. The two never share keys. */
+    fun planOrder(c: Context, section: String): Map<String, Float> {
+        val prefix = "planOrder_" + section + "_"
+        return p(c).all.filterKeys { it.startsWith(prefix) }
+            .mapNotNull { (k, v) -> (v as? Float)?.let { k.removePrefix(prefix) to it } }.toMap()
+    }
+
+    fun setPlanOrder(c: Context, section: String, ranks: Map<String, Float>) {
+        val prefix = "planOrder_" + section + "_"
+        val e = p(c).edit()
+        p(c).all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }
+        ranks.forEach { (k, v) -> e.putFloat(prefix + k, v) }
+        e.apply()
+    }
+
+    fun clearPlanOrder(c: Context, section: String) {
+        val prefix = "planOrder_" + section + "_"
+        val e = p(c).edit()
+        p(c).all.keys.filter { it.startsWith(prefix) }.forEach { e.remove(it) }
+        e.apply()
+    }
+
     /** Credit keeps its own switch: it opens oldest first, and never follows Home, Debit or Cash. */
     fun sortNewestCredit(c: Context): Boolean = p(c).getBoolean("sort_newest_credit", false)
     fun setSortNewestCredit(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest_credit", v).apply()
@@ -101,6 +123,13 @@ object Prefs {
     }
     fun setCatColors(c: Context, m: Map<String, Int>) =
         p(c).edit().putString("catColors", org.json.JSONObject(m as Map<*, *>).toString()).apply()
+    /** Chosen colour per recurring item, keyed by its id. Same shape as the category colours. */
+    fun recColors(c: Context): Map<String, Int> {
+        val j = p(c).getString("recColors", null) ?: return emptyMap()
+        return try { val o = org.json.JSONObject(j); o.keys().asSequence().associateWith { o.getInt(it) } } catch (_: Exception) { emptyMap() }
+    }
+    fun setRecColors(c: Context, m: Map<String, Int>) =
+        p(c).edit().putString("recColors", org.json.JSONObject(m as Map<*, *>).toString()).apply()
 
     /** Every setting as JSON, for the backup file. */
     fun exportAll(c: Context): org.json.JSONObject {

@@ -407,6 +407,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     val archiveCount = archiveLines.size
 
+    // Which list is on screen decides whose running sum the bottom bar shows. The bar itself lives
+    // inside the bottom bar, so it is always drawn above the page and above the navigation inset.
+    val activeSum = when {
+        tab == 0 -> sumHome
+        tab == 1 && cardsMode == 0 -> sumCredit
+        tab == 1 && cardsMode == 1 -> sumDebit
+        tab == 1 && cardsMode == 2 -> sumCash
+        else -> null
+    }
+    SumBackHandler(activeSum ?: sumHome)
     Box(Modifier.fillMaxSize().imePadding()) {
     Scaffold(
         topBar = {
@@ -433,7 +443,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         },
         snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 92.dp)) },
         floatingActionButton = {
-            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = 92.dp), onClick = {
+            // Lift the add-card button above the running sum bar when one is showing.
+            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (activeSum != null && activeSum.picked.isNotEmpty()) 142.dp else 92.dp), onClick = {
                 if (cardsMode == 0) { editingCard = null; showCardDialog = true }
                 else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
@@ -512,7 +523,15 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         purchases = spendPurchases, expenses = expenses, summaries = summaries, recurring = recurringList, income = incomeList,
                         onSaveRecurring = { vm.saveRecurring(it) }, onDeleteRecurring = { vm.deleteRecurring(it) },
                         onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
-                        onMonthlyBudgetSaved = { budget = Prefs.budget(ctx) }
+                        onMonthlyBudgetSaved = { budget = Prefs.budget(ctx) },
+                        onOrderReset = { _, undo ->
+                            scope.launch {
+                                val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                    snackbar.showSnackbar("Order reset", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                }
+                                if (r == SnackbarResult.ActionPerformed) undo()
+                            }
+                        }
                     )
                     else -> SettingsDialog(
                         onClose = {},
@@ -678,17 +697,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 )
             }
         }
-        val activeSum = when {
-            tab == 0 -> sumHome
-            tab == 1 && cardsMode == 0 -> sumCredit
-            tab == 1 && cardsMode == 1 -> sumDebit
-            tab == 1 && cardsMode == 2 -> sumCash
-            else -> null
-        }
-        SumBackHandler(activeSum ?: sumHome)
-        if (activeSum != null) SumBar(activeSum, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
-    BottomBar(Modifier.align(Alignment.BottomCenter), tab) { i -> tab = i; if (i != 1) { showCal = false; showArchive = false } }
+    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false } }, activeSum)
     }
 
     payTarget?.let { s ->
@@ -1624,10 +1634,11 @@ fun LockScreen(onUnlocked: () -> Unit) {
 
 /** The floating bottom bar: a rounded surface over the page, 4dp above the phone's gesture area. */
 @Composable
-private fun BottomBar(modifier: Modifier = Modifier, tab: Int, onSelect: (Int) -> Unit) {
+private fun BottomBar(modifier: Modifier = Modifier, tab: Int, onSelect: (Int) -> Unit, sum: SumState? = null) {
     Column(
         modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
     ) {
+        if (sum != null && sum.picked.isNotEmpty()) SumBar(sum, Modifier.padding(bottom = 8.dp))
         Row(
             Modifier.fillMaxWidth().height(58.dp)
                 .shadow(8.dp, RoundedCornerShape(29.dp))

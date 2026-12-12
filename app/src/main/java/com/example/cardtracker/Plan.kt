@@ -1,6 +1,7 @@
 package com.example.cardtracker
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,12 +29,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,7 +100,8 @@ fun PlanPage(
     onDeleteRecurring: (Recurring) -> Unit,
     onSaveIncome: (Income) -> Unit,
     onDeleteIncome: (Income) -> Unit,
-    onMonthlyBudgetSaved: () -> Unit
+    onMonthlyBudgetSaved: () -> Unit,
+    onOrderReset: (String, () -> Unit) -> Unit = { _, _ -> }
 ) {
     val ctx = LocalContext.current
     var sub by remember { mutableStateOf(0) }
@@ -115,8 +123,8 @@ fun PlanPage(
             }
         }
         when (sub) {
-            0 -> BudgetsTab(purchases, expenses, onMonthlyBudgetSaved)
-            else -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring, purchases, expenses)
+            0 -> BudgetsTab(purchases, expenses, onMonthlyBudgetSaved, onOrderReset)
+            else -> RecurringTab(recurring, onSaveRecurring, onDeleteRecurring, purchases, expenses, onOrderReset)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -125,8 +133,45 @@ fun PlanPage(
 @Composable
 private fun ratioColor(r: Double): Color = when { r >= 1.0 -> C_RED; r >= 0.8 -> MaterialTheme.colorScheme.primary; else -> C_CASH }
 
+/** Colour palette for a Plan row: the app's eight colours, a wheel for any colour, and Default to clear. */
 @Composable
-private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMonthlyBudgetSaved: () -> Unit) {
+private fun ColorPickDialog(current: Int?, onPick: (Int) -> Unit, onDefault: () -> Unit, onDismiss: () -> Unit) {
+    var wheel by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Colour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CAT_COLORS.forEach { col ->
+                        val sel = current == col.toArgb()
+                        Box(
+                            Modifier.size(30.dp)
+                                .then(if (sel) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                .clickable { onPick(col.toArgb()) },
+                            contentAlignment = Alignment.Center
+                        ) { Box(Modifier.size(if (sel) 18.dp else 22.dp).background(col, CircleShape)) }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(
+                        Modifier.size(30.dp).background(
+                            Brush.sweepGradient(listOf(Color(0xFFFF5A5A), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFF2F7BFF), Color(0xFFB06AD8), Color(0xFFFF5A5A))),
+                            CircleShape
+                        ).clickable { wheel = !wheel }
+                    )
+                    Text("Any colour", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (wheel) ColorPicker(current ?: CAT_COLORS[0].toArgb()) { onPick(it) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = { TextButton(onClick = onDefault) { Text("Default") } }
+    )
+}
+
+@Composable
+private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMonthlyBudgetSaved: () -> Unit, onOrderReset: (String, () -> Unit) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
     val ym = YearMonth.now()
     var budgets by remember { mutableStateOf(Prefs.budgets(ctx)) }
@@ -135,6 +180,11 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
     var editMonthly by remember { mutableStateOf(false) }
     val spend = monthCategorySpend(purchases, expenses, ym)
     val totalSpent = spend.values.sum()
+    var catCols by remember { mutableStateOf(Prefs.catColors(ctx)) }
+    var colorForCat by remember { mutableStateOf<String?>(null) }
+    val catsList = Prefs.categories(ctx)
+    fun catDot(name: String): Color = catCols[name]?.let { Color(it) }
+        ?: CAT_COLORS[(catsList.indexOf(name).let { if (it < 0) 0 else it }) % CAT_COLORS.size]
 
     Row2(onClick = { editMonthly = true }) {
         Text("Monthly budget (tap to edit)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -150,20 +200,74 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
             Text("Spent ${whole(totalSpent)} this month", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
-    Text("By category", fontWeight = FontWeight.Bold)
+    var bOrder by remember { mutableStateOf(Prefs.planOrder(ctx, "budget")) }
+    var bDrag by remember { mutableStateOf<List<String>?>(null) }
+    val bHeights = remember { mutableStateMapOf<String, Float>() }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("By category", fontWeight = FontWeight.Bold)
+        if (bOrder.isNotEmpty()) TextButton(onClick = {
+            val saved = bOrder
+            Prefs.clearPlanOrder(ctx, "budget")
+            bOrder = Prefs.planOrder(ctx, "budget")
+            bDrag = null
+            onOrderReset("budget") { Prefs.setPlanOrder(ctx, "budget", saved); bOrder = Prefs.planOrder(ctx, "budget") }
+        }) { Text("Reset order", style = MaterialTheme.typography.labelMedium) }
+    }
     if (budgets.isEmpty()) Text("No category budgets yet. Add one below.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    budgets.entries.sortedBy { it.key }.forEach { (cat, limit) ->
+    val bSorted = budgets.entries.sortedWith(compareBy({ bOrder[it.key] ?: Float.MAX_VALUE }, { it.key }))
+    val bShown = bDrag?.let { o -> o.mapNotNull { k -> bSorted.firstOrNull { it.key == k } } } ?: bSorted
+    bShown.forEach { (cat, limit) ->
         val s = spend[cat] ?: 0.0
         val r = if (limit > 0) s / limit else 0.0
+        key(cat) {
+        ReorderBox(
+            onStep = { d ->
+                val cur = bDrag ?: bShown.map { it.key }
+                val i = cur.indexOf(cat)
+                val j = i + d
+                if (i >= 0 && j in cur.indices) bDrag = cur.toMutableList().apply { add(j, removeAt(i)) }
+            },
+            onDrop = {
+                val o = bDrag
+                if (o != null) {
+                    Prefs.setPlanOrder(ctx, "budget", o.mapIndexed { i, k -> k to i.toFloat() }.toMap())
+                    bOrder = Prefs.planOrder(ctx, "budget")
+                    bDrag = null
+                }
+            },
+            stepPx = { d ->
+                val cur = bDrag ?: bShown.map { it.key }
+                val i = cur.indexOf(cat)
+                val nb = cur.getOrNull(i + d)
+                (nb?.let { bHeights[it] } ?: bHeights[cat]) ?: 0f
+            }
+        ) {
+        Box(Modifier.onSizeChanged { if (it.height > 0) bHeights[cat] = it.height.toFloat() }) {
         Row2(onClick = { editCat = cat }) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(cat, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(30.dp).clickable { colorForCat = cat }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(14.dp).background(catDot(cat), RoundedCornerShape(7.dp)))
+                    }
+                    Text(cat, fontWeight = FontWeight.SemiBold)
+                }
                 Text("${whole(s)} / ${whole(limit)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.height(8.dp))
             LinearProgressIndicator(progress = { r.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = ratioColor(r), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
             if (r >= 1.0) Text("Over by ${whole(s - limit)}", style = MaterialTheme.typography.labelSmall, color = C_RED, fontWeight = FontWeight.Bold)
         }
+        }
+        }
+        }
+    }
+    colorForCat?.let { cat ->
+        ColorPickDialog(
+            current = Prefs.catColors(ctx)[cat],
+            onPick = { c -> val m = Prefs.catColors(ctx) + (cat to c); Prefs.setCatColors(ctx, m); catCols = m; colorForCat = null },
+            onDefault = { val m = Prefs.catColors(ctx) - cat; Prefs.setCatColors(ctx, m); catCols = m; colorForCat = null },
+            onDismiss = { colorForCat = null }
+        )
     }
     OutlinedButton(onClick = { editCat = "" }, modifier = Modifier.fillMaxWidth()) { Text("+ Add category budget") }
     Text("Green below 80%, orange from 80%, red from 100%.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -212,13 +316,15 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
 }
 
 @Composable
-private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit, onDelete: (Recurring) -> Unit, purchases: List<Purchase> = emptyList(), expenses: List<Expense> = emptyList()) {
+private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit, onDelete: (Recurring) -> Unit, purchases: List<Purchase> = emptyList(), expenses: List<Expense> = emptyList(), onOrderReset: (String, () -> Unit) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
     val today = LocalDate.now()
     var remind by remember { mutableStateOf(Prefs.recurRemind(ctx)) }
     var edit by remember { mutableStateOf<Recurring?>(null) }
     var adding by remember { mutableStateOf(false) }
     val perMonth = recurring.sumOf { if (it.yearly) it.amount / 12.0 else it.amount }
+    var recColors by remember { mutableStateOf(Prefs.recColors(ctx)) }
+    var colorFor by remember { mutableStateOf<Recurring?>(null) }
     Tile(C_CREDIT) {
         Text("Recurring per month", color = Color.White, style = MaterialTheme.typography.bodyMedium)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Bottom) {
@@ -228,12 +334,56 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
     }
     SuggestedRecurring(purchases, expenses, recurring, onSave)
     if (recurring.isEmpty()) Text("Nothing here yet. Add subscriptions, bills or installments.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    recurring.sortedBy { nextOccurrence(it, today) }.forEachIndexed { i, r ->
+    var rOrder by remember { mutableStateOf(Prefs.planOrder(ctx, "recurring")) }
+    var rDrag by remember { mutableStateOf<List<String>?>(null) }
+    val rHeights = remember { mutableStateMapOf<String, Float>() }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text("Recurring items", fontWeight = FontWeight.Bold)
+        if (rOrder.isNotEmpty()) TextButton(onClick = {
+            val saved = rOrder
+            Prefs.clearPlanOrder(ctx, "recurring")
+            rOrder = Prefs.planOrder(ctx, "recurring")
+            rDrag = null
+            onOrderReset("recurring") { Prefs.setPlanOrder(ctx, "recurring", saved); rOrder = Prefs.planOrder(ctx, "recurring") }
+        }) { Text("Reset order", style = MaterialTheme.typography.labelMedium) }
+    }
+    val rSorted = recurring.sortedWith(compareBy({ rOrder[it.id.toString()] ?: Float.MAX_VALUE }, { nextOccurrence(it, today) }, { it.name }))
+    val rShown = rDrag?.let { o -> o.mapNotNull { k -> rSorted.firstOrNull { it.id.toString() == k } } } ?: rSorted
+    rShown.forEach { r ->
         val next = nextOccurrence(r, today)
         val days = ChronoUnit.DAYS.between(today, next)
+        val dot = recColors[r.id.toString()]?.let { Color(it) } ?: CAT_COLORS[((r.id % CAT_COLORS.size) + CAT_COLORS.size) % CAT_COLORS.size]
+        key(r.id) {
+        ReorderBox(
+            onStep = { d ->
+                val cur = rDrag ?: rShown.map { it.id.toString() }
+                val k0 = r.id.toString()
+                val i = cur.indexOf(k0)
+                val j = i + d
+                if (i >= 0 && j in cur.indices) rDrag = cur.toMutableList().apply { add(j, removeAt(i)) }
+            },
+            onDrop = {
+                val o = rDrag
+                if (o != null) {
+                    Prefs.setPlanOrder(ctx, "recurring", o.mapIndexed { i, k -> k to i.toFloat() }.toMap())
+                    rOrder = Prefs.planOrder(ctx, "recurring")
+                    rDrag = null
+                }
+            },
+            stepPx = { d ->
+                val cur = rDrag ?: rShown.map { it.id.toString() }
+                val k0 = r.id.toString()
+                val i = cur.indexOf(k0)
+                val nb = cur.getOrNull(i + d)
+                (nb?.let { rHeights[it] } ?: rHeights[k0]) ?: 0f
+            }
+        ) {
+        Box(Modifier.onSizeChanged { if (it.height > 0) rHeights[r.id.toString()] = it.height.toFloat() }) {
         Row2(onClick = { edit = r }) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(14.dp).background(CAT_COLORS[i % CAT_COLORS.size], RoundedCornerShape(7.dp)))
+                Box(Modifier.size(30.dp).clickable { colorFor = r }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(14.dp).background(dot, RoundedCornerShape(7.dp)))
+                }
                 Column(Modifier.weight(1f).padding(start = 10.dp)) {
                     Text(r.name, fontWeight = FontWeight.SemiBold)
                     Text((if (r.yearly) "Yearly" else "Monthly") + " | $next", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -245,6 +395,17 @@ private fun RecurringTab(recurring: List<Recurring>, onSave: (Recurring) -> Unit
                 }
             }
         }
+        }
+        }
+        }
+    }
+    colorFor?.let { r ->
+        ColorPickDialog(
+            current = Prefs.recColors(ctx)[r.id.toString()],
+            onPick = { c -> val m = Prefs.recColors(ctx) + (r.id.toString() to c); Prefs.setRecColors(ctx, m); recColors = m; colorFor = null },
+            onDefault = { val m = Prefs.recColors(ctx) - r.id.toString(); Prefs.setRecColors(ctx, m); recColors = m; colorFor = null },
+            onDismiss = { colorFor = null }
+        )
     }
     Row2 {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
