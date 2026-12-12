@@ -31,20 +31,57 @@ jobs:
           VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
-      - name: Build debug APK
-        run: bash ./gradlew assembleDebug --no-daemon
+      - name: Check signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          missing=""
+          [ -z "$KEYSTORE_BASE64" ] && missing="$missing KEYSTORE_BASE64"
+          [ -z "$KEYSTORE_PASSWORD" ] && missing="$missing KEYSTORE_PASSWORD"
+          [ -z "$KEY_ALIAS" ] && missing="$missing KEY_ALIAS"
+          [ -z "$KEY_PASSWORD" ] && missing="$missing KEY_PASSWORD"
+          if [ -n "$missing" ]; then
+            echo "Missing signing secrets:$missing"
+            echo "Add them in Settings, Secrets and variables, Actions. See SIGNING.md."
+            echo "Refusing to build: an APK signed with a throwaway debug key cannot install over the app on the phone."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          if [ ! -s release.keystore ]; then
+            echo "release.keystore decoded to nothing. Re-copy KEYSTORE_BASE64."
+            exit 1
+          fi
+          keytool -list -keystore release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null
+          echo "Keystore opens and the alias exists."
+
+      - name: Build release APK
+        env:
+          KEYSTORE_FILE: ../release.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: bash ./gradlew assembleRelease --no-daemon
+
+      - name: Show the APK signer
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$APK" | grep -i "SHA-256"
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk "CardTracker-v${VERSION}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "CardTracker-v${VERSION}.apk"
           # remove the old single "latest" release if it exists
           gh release delete latest --cleanup-tag --yes || true
           # rebuilding the same version replaces that release, other versions are kept
           gh release delete "v${VERSION}" --cleanup-tag --yes || true
           gh release create "v${VERSION}" "CardTracker-v${VERSION}.apk" \
             --title "CardTracker v${VERSION}" \
-            --notes "Debug APK, version ${VERSION}, commit ${GITHUB_SHA::7}" \
+            --notes "Release APK, signed with the release key, version ${VERSION}, commit ${GITHUB_SHA::7}" \
             --target "$GITHUB_SHA" \
             --latest
