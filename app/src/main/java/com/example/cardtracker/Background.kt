@@ -58,6 +58,9 @@ object Prefs {
         p(c).edit().putString("shopGroups", org.json.JSONObject(m).toString()).apply()
     fun sortNewest(c: Context): Boolean = p(c).getBoolean("sort_newest", true)
     fun setSortNewest(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest", v).apply()
+    /** Credit keeps its own switch: it opens oldest first, and never follows Home, Debit or Cash. */
+    fun sortNewestCredit(c: Context): Boolean = p(c).getBoolean("sort_newest_credit", false)
+    fun setSortNewestCredit(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest_credit", v).apply()
     fun dark(c: Context): Boolean = p(c).getBoolean("dark", true)
     fun setDark(c: Context, v: Boolean) = p(c).edit().putBoolean("dark", v).apply()
     fun repairV94Done(c: Context): Boolean = p(c).getBoolean("repairV94Done", false)

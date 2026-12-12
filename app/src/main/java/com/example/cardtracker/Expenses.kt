@@ -115,7 +115,7 @@ fun ExpensesPage(
     income: List<Income> = emptyList(),
     onSaveIncome: (Income) -> Unit = {},
     onDeleteIncome: (Income) -> Unit = {},
-    sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null,
     onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
     onExportCsv: (YearMonth) -> Unit = {},
     investSlot: (@Composable () -> Unit)? = null
@@ -146,6 +146,7 @@ fun ExpensesPage(
         Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
     } + me.map { e -> Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e) })
         .sortedByDescending { it.date }
+    androidx.compose.runtime.LaunchedEffect(ym, query, filter) { sum?.clear() }
     val monthAmounts = all.map { it.amount }
     val searching = query.isNotBlank()
     val q = query.trim().lowercase()
@@ -364,6 +365,7 @@ fun ExpensesPage(
             }
         }
         // timeline grouped by day
+        Text("Tap the name to open, the amount to sum.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, top = 2.dp))
         val days0 = shown.groupBy { it.date }
         val dayKeys = days0.keys.sorted().let { if (sortNewest) it.reversed() else it }
         val lineCol = MaterialTheme.colorScheme.outlineVariant
@@ -442,7 +444,7 @@ fun ExpensesPage(
                                         modifier = Modifier.background(Color(0xFFFFB020), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 3.dp))
                                     androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp))
                                 }
-                                Text(amt(tx.amount), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                SumAmount(amt(tx.amount), txKey(tx), sum, tx.amount, MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         }

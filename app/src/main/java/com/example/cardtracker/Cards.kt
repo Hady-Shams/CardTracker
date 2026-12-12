@@ -286,7 +286,7 @@ fun monthTitle(key: String): String = runCatching {
 }.getOrDefault(key)
 
 @Composable
-fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDrop: () -> Unit = {}) {
+fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDrop: () -> Unit = {}, sum: SumState? = null) {
     val row: @Composable () -> Unit = {
         SwipeActionBox(flagged = l.flagged, dim = dim, onArchive = l.onArchive, onTrash = l.onTrash, onFlag = l.onFlag, onClick = l.onClick) {
             val nameCol = if (dim || l.kind == 2) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
@@ -307,7 +307,7 @@ fun TxRow(l: TxLine, dim: Boolean = false, onStep: ((Int) -> Unit)? = null, onDr
                 }
                 Spacer(Modifier.width(8.dp))
                 if (l.chip.isNotEmpty()) Text(l.chip, style = MaterialTheme.typography.labelSmall, color = Color(l.chipColor), fontWeight = FontWeight.Bold, modifier = Modifier.padding(end = 6.dp))
-                Text(l.amountText, maxLines = 1, softWrap = false, fontWeight = if (dim) FontWeight.Normal else FontWeight.Bold, color = amtCol)
+                SumAmount(l.amountText, l.key, sum, l.amountNum, amtCol, bold = !dim)
             }
         }
     }
@@ -331,7 +331,7 @@ fun GroupHeader(open: Boolean, title: String, right: String, sub: Boolean = fals
 /** Transactions grouped by calendar month; the first month starts open. Drag reorders inside a month only.
  *  While a row is held, a local order copy moves instantly and one rank is saved when the finger lifts. */
 @Composable
-fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null, accent: Color? = null, onGroupArchived: ((List<TxLine>) -> Unit)? = null) {
+fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLine, Double) -> Unit)? = null, accent: Color? = null, onGroupArchived: ((List<TxLine>) -> Unit)? = null, sum: SumState? = null) {
     if (lines.isEmpty()) return
     val sorted = lines.sortedWith(compareBy({ if (sortNewest) -it.eff() else it.eff() }))
     val byMonth = sorted.groupBy { it.date.take(7) }
@@ -374,7 +374,7 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
                         if (r != line.eff()) onRank(line, r)
                     }
                 }
-            })
+            }, sum = sum)
             }
         }
     }
@@ -486,7 +486,7 @@ fun DebitPage(
     onAddExpense: (DebitCard) -> Unit,
     onAddDeposit: (DebitCard) -> Unit = {}, onEditDeposit: (DebitDeposit) -> Unit = {},
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
-    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
+    onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> }, sum: SumState? = null,
     headerModeOf: (Int) -> Int = { 0 }, headerCustomOf: (Int) -> Int = { 0 }, onHeaderColor: (DebitCard) -> Unit = {}, onMove: (Int, Int) -> Unit = { _, _ -> }, onGroupArchived: (List<TxLine>) -> Unit = {}
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -538,6 +538,7 @@ fun DebitPage(
             }
             PagerDots(cards.size, pager.currentPage)
             val c = cards[pager.currentPage.coerceIn(0, cards.size - 1)]
+            androidx.compose.runtime.LaunchedEffect(c.id) { sum?.clear() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { onAddExpense(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Expense") }
                 OutlinedButton(onClick = { onAddDeposit(c) }, shape = RoundedCornerShape(20.dp)) { Text("+ Deposit") }
@@ -552,6 +553,7 @@ fun DebitPage(
                             HeaderColorMenu { onHeaderColor(c) }
                         }
                     }
+                    Text("Tap the name to open, the amount to sum.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val all = mutableListOf<TxLine>()
                     expenses.filter { it.debitCardId == c.id && !it.archived }.forEach { e ->
                         all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, false,
@@ -582,7 +584,7 @@ fun DebitPage(
                     }
                     if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     else if (shownLines.isEmpty()) Text("Nothing matches this search", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerModeOf(c.id)) { 1 -> null; 2 -> Color(headerCustomOf(c.id)); else -> Color(c.color) }, onGroupArchived = onGroupArchived)
+                    MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerModeOf(c.id)) { 1 -> null; 2 -> Color(headerCustomOf(c.id)); else -> Color(c.color) }, onGroupArchived = onGroupArchived, sum = sum)
                 }
             }
         }

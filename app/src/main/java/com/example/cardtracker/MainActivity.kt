@@ -252,6 +252,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var showArchive by remember { mutableStateOf(false) }
     var sortNewest by remember { mutableStateOf(Prefs.sortNewest(ctx)) }
     fun toggleSort() { sortNewest = !sortNewest; Prefs.setSortNewest(ctx, sortNewest) }
+    // Credit keeps its own newest/oldest switch, oldest first, and never follows Home, Debit or Cash.
+    var sortCredit by remember { mutableStateOf(Prefs.sortNewestCredit(ctx)) }
+    fun toggleSortCredit() { sortCredit = !sortCredit; Prefs.setSortNewestCredit(ctx, sortCredit) }
+    // One running-sum state per list, so a sum on one screen cannot carry to another.
+    val sumHome = rememberSum()
+    val sumCredit = rememberSum()
+    val sumDebit = rememberSum()
+    val sumCash = rememberSum()
+    var syncPrompt by remember { mutableStateOf<Pair<Expense, List<RecurringSync.Candidate>>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(tab, cardsMode) { sumHome.clear(); sumCredit.clear(); sumDebit.clear(); sumCash.clear() }
     var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
     LaunchedEffect(Unit) {
         if (MainActivity.pendingAddExpense) {
@@ -489,7 +499,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         },
                         recurring = recurringList, income = incomeList,
                         onSaveIncome = { vm.saveIncome(it) }, onDeleteIncome = { vm.deleteIncome(it) },
-                        sortNewest = sortNewest, onToggleSort = ::toggleSort,
+                        sortNewest = sortNewest, onToggleSort = ::toggleSort, sum = sumHome,
                         onRankPurchase = { p, r -> vm.setPurchaseRank(p, r) }, onRankExpense = { e, r -> vm.setExpenseRank(e, r) },
                         onExportCsv = { m ->
                             csvMonth = m
@@ -569,7 +579,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onAddExpense = { c -> expensePresetDebit = c.id; expenseLocked = true; expenseTarget = null to "DEBIT" },
                     onAddDeposit = { depositTarget = it to null },
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
-                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank, sum = sumDebit,
                     headerModeOf = { hdrModeOf("D:" + it) }, headerCustomOf = { hdrCustomOf("D:" + it) },
                     onHeaderColor = { hdrTarget = "D:" + it.id }, onMove = { id, d -> vm.moveDebitCard(id, d) }, onGroupArchived = groupArchiveUndo
                 )
@@ -583,7 +593,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onTransfer = { transferTarget = Triple(null, "CASH", 0) },
                     onOpenExpense = { expenseTarget = it to it.type },
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
-                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank,
+                    sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank, sum = sumCash,
                     headerMode = hdrModeOf("CASH"), headerCustom = hdrCustomOf("CASH"),
                     onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo
                 )
@@ -664,10 +674,19 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onSavePurchases = { vm.savePurchases(it) },
                     onUnpay = { vm.unpayLast(s.card, purchases) },
                     onResetOwed = { vm.setOwed(s.card, null) },
-                    sortNewest = sortNewest, onToggleSort = ::toggleSort
+                    sortNewest = sortCredit, onToggleSort = ::toggleSortCredit, sum = sumCredit
                 )
             }
         }
+        val activeSum = when {
+            tab == 0 -> sumHome
+            tab == 1 && cardsMode == 0 -> sumCredit
+            tab == 1 && cardsMode == 1 -> sumDebit
+            tab == 1 && cardsMode == 2 -> sumCash
+            else -> null
+        }
+        SumBackHandler(activeSum ?: sumHome)
+        if (activeSum != null) SumBar(activeSum, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp))
     }
     BottomBar(Modifier.align(Alignment.BottomCenter), tab) { i -> tab = i; if (i != 1) { showCal = false; showArchive = false } }
     }
@@ -782,6 +801,32 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onDelete = if (d != null) { { vm.deleteDeposit(d); depositTarget = null } } else null,
             onArchive = if (d != null) ({ vm.saveDeposit(d.copy(archived = !d.archived)); depositTarget = null }) else null)
     }
+    syncPrompt?.let { (e, cands) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { syncPrompt = null },
+            title = { Text("Update the recurring bill?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("This expense matches ${if (cands.size == 1) "a recurring bill" else "${cands.size} recurring bills"}. Pick the one to update. If you cancel, nothing changes.",
+                        style = MaterialTheme.typography.bodySmall)
+                    cands.forEach { c ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(c.recurring.name, fontWeight = FontWeight.SemiBold)
+                                Text("${c.occurrence} \u2192 ${c.newDate}  \u2022  ${money(e.amount)}",
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            TextButton(onClick = {
+                                vm.saveRecurring(c.recurring.copy(amount = e.amount, nextDate = c.newDate.toString()))
+                                syncPrompt = null
+                            }) { Text("Use") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { syncPrompt = null }) { Text("Cancel") } }
+        )
+    }
     report?.let { ImportReportDialog(it) { vm.report.value = null } }
     if (showCardDialog) {
         val current = editingCard
@@ -890,7 +935,18 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             sourceText = smsSourceText, sourceLoading = smsSourceLoading,
             onArchive = if (e != null) ({ vm.saveExpense(e.copy(archived = !e.archived)); expenseTarget = null; expensePresetDebit = null }) else null,
             onDismiss = { expenseTarget = null; expensePresetDebit = null },
-            onSave = { vm.saveExpense(it); expenseTarget = null; expensePresetDebit = null },
+            onSave = { e ->
+                vm.saveExpense(e)
+                if (e.id == 0) {
+                    val d0 = runCatching { LocalDate.parse(e.date) }.getOrNull()
+                    if (d0 != null) {
+                        val cands = RecurringSync.candidates(e.merchant, d0, recurringList)
+                        if (cands.isNotEmpty()) syncPrompt = e to cands
+                    }
+                }
+                expenseTarget = null
+                expensePresetDebit = null
+            },
             onDelete = if (e != null) {
                 {
                     vm.trashExpense(e); expenseTarget = null
@@ -971,7 +1027,7 @@ fun CreditTransactionsCard(
     onSavePurchases: (List<Purchase>) -> Unit,
     onUnpay: () -> Unit,
     onResetOwed: () -> Unit,
-    sortNewest: Boolean = true, onToggleSort: () -> Unit = {}
+    sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null
 ) {
     val acc = accent ?: MaterialTheme.colorScheme.primary
     M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
@@ -997,6 +1053,8 @@ fun CreditTransactionsCard(
                     }
                 }
             }
+            Text("Tap the name to open, the amount to sum.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.runtime.LaunchedEffect(s.card.id) { sum?.clear() }
             var txQuery by remember { mutableStateOf("") }
             OutlinedTextField(
                 value = txQuery, onValueChange = { txQuery = it },
@@ -1077,7 +1135,7 @@ fun CreditTransactionsCard(
                                 es.filter { it.p.id == pu.id }.forEach { e ->
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
                                         onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
-                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) })
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
                                 }
                             }
                         }
@@ -1109,7 +1167,7 @@ fun CreditTransactionsCard(
                                 key("paid", e.p.id, e.k) {
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
                                         onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
-                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) })
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
                                 }
                             }
                         }
@@ -1151,7 +1209,7 @@ fun CreditTransactionsCard(
 @Composable
 fun PurchaseRow(
     e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
-    onFlag: () -> Unit, onArchive: () -> Unit
+    onFlag: () -> Unit, onArchive: () -> Unit, sum: SumState? = null
 ) {
     val p = e.p
     run {
@@ -1199,7 +1257,8 @@ fun PurchaseRow(
                         }
                     }
                     Column(Modifier.padding(start = 8.dp, end = 4.dp), horizontalAlignment = Alignment.End) {
-                        Text(amt(if (p.months > 1) e.amount else p.amount - p.refunded), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        SumAmount(amt(if (p.months > 1) e.amount else p.amount - p.refunded), "P" + p.id + ":" + e.k, sum,
+                            if (p.months > 1) e.amount else p.amount - p.refunded, MaterialTheme.colorScheme.onSurface, bold = false)
                         if (p.refunded > 0 && p.months <= 1) Text(
                             "was ${amt(p.amount)}", style = MaterialTheme.typography.labelSmall,
                             textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,

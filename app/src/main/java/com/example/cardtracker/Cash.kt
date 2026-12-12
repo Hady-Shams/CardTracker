@@ -71,7 +71,7 @@ fun CashPage(
     onOpenExpense: (Expense) -> Unit, onEditTransfer: (Transfer) -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {},
     onLineAction: (Char, Int, String) -> Unit = { _, _, _ -> }, onRank: (TxLine, Double) -> Unit = { _, _ -> },
-    headerMode: Int = 0, headerCustom: Int = 0, onHeaderColor: () -> Unit = {}, onGroupArchived: (List<TxLine>) -> Unit = {}
+    headerMode: Int = 0, headerCustom: Int = 0, onHeaderColor: () -> Unit = {}, onGroupArchived: (List<TxLine>) -> Unit = {}, sum: SumState? = null
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
     var edit by remember { mutableStateOf(false) }
@@ -96,6 +96,7 @@ fun CashPage(
                         HeaderColorMenu(onHeaderColor)
                     }
                 }
+                Text("Tap the name to open, the amount to sum.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val all = mutableListOf<TxLine>()
                 expenses.filter { it.type != "DEBIT" && !it.archived }.forEach { e ->
                     all.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, false,
@@ -121,7 +122,7 @@ fun CashPage(
                 }
                 if (all.isEmpty()) Text("Nothing yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else if (shownLines.isEmpty()) Text("Nothing matches this search", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> C_CASH }, onGroupArchived = onGroupArchived)
+                MonthGrouped(shownLines, sortNewest, onRank, accent = when (headerMode) { 1 -> null; 2 -> Color(headerCustom); else -> C_CASH }, onGroupArchived = onGroupArchived, sum = sum)
             }
         }
         Spacer(Modifier.height(80.dp))
