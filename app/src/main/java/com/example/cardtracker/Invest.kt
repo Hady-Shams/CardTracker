@@ -343,11 +343,15 @@ private fun InvestAccountPage(
     )
 }
 
-/** The archived accounts, shown from the top bar's Archive entry on the Invest segment. */
+/** The archived accounts, opened from the top bar's Archive entry, laid out like the trash page. */
 @Composable
-fun InvestArchivedList(accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>) {
+fun InvestArchivePage(accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>, onBack: () -> Unit) {
     val archived = accounts.filter { it.archived }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Invest archive", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onBack) { Text("Back") }
+        }
         if (archived.isEmpty()) Text("No archived accounts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         archived.forEach { a -> InvestAccountCard(Invest.summary(a, entries, transfers)) {} }
         Text("Open a live account to unarchive it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

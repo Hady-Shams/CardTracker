@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,7 +28,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -150,40 +150,50 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
     var drag by remember { mutableStateOf<List<UpcomingItem>?>(null) }
     var undo by remember { mutableStateOf<List<Pair<YearMonth, List<String>>>?>(null) }
     val heights = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+    val dens = androidx.compose.ui.platform.LocalDensity.current
+    var headerH by remember { mutableStateOf(0.dp) }
 
     val display = months.flatMap { ym -> Upcoming.arrange(list.filter { YearMonth.from(it.date) == ym }, orders[ym].orEmpty()) }
     val shown = drag ?: display
-    // Only the months this section resets decide whether the dots are worth showing.
+    // Only the months this section resets decide whether the bar is worth showing.
     val targets = resetMonths.filter { it in months }
     val hasOrder = targets.any { orders[it].orEmpty().isNotEmpty() }
 
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-            .clickable { open = !open }.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
-        Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
-        if (hasOrder || undo != null) {
-            // Reset lives here now, with Undo beside it right after a reset.
-            val doReset: () -> Unit = {
-                undo = targets.map { it to orders[it].orEmpty() }
-                targets.forEach { Prefs.clearUpcomingOrder(ctx, it.toString()) }
-                orders = orders.toMutableMap().apply { targets.forEach { m -> put(m, emptyList()) } }
-                drag = null
-            }
-            val doUndo: () -> Unit = {
-                val saved = undo
-                if (saved != null) {
-                    saved.forEach { (m, keys) -> Prefs.setUpcomingOrder(ctx, m.toString(), keys) }
-                    orders = orders.toMutableMap().apply { saved.forEach { (m, keys) -> put(m, keys) } }
-                    undo = null
-                }
-            }
-            val menu: List<Pair<String, () -> Unit>> =
-                if (undo != null) listOf("Reset order" to doReset, "Undo reset" to doUndo)
-                else listOf("Reset order" to doReset)
-            OverflowMenu(menu, fontSize = 14.sp)
+    val doReset: () -> Unit = {
+        undo = targets.map { it to orders[it].orEmpty() }
+        targets.forEach { Prefs.clearUpcomingOrder(ctx, it.toString()) }
+        orders = orders.toMutableMap().apply { targets.forEach { m -> put(m, emptyList()) } }
+        drag = null
+    }
+    val doUndo: () -> Unit = {
+        val saved = undo
+        if (saved != null) {
+            saved.forEach { (m, keys) -> Prefs.setUpcomingOrder(ctx, m.toString(), keys) }
+            orders = orders.toMutableMap().apply { saved.forEach { (m, keys) -> put(m, keys) } }
+            undo = null
+        }
+    }
+
+    // The header is wrapped only so the reset bar can be drawn over it: the bar is an overlay child,
+    // so it adds no layout space and no row moves by even a pixel.
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+                .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp)
+                .onSizeChanged { headerH = with(dens) { it.height.toDp() } },
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
+        }
+        if (open && hasOrder) {
+            // Thin bar at the right edge, as tall as the header row. Tapping it resets this month.
+            Box(
+                Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).width(4.dp)
+                    .height((headerH - 16.dp).coerceAtLeast(16.dp))
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                    .clickable { doReset() }
+            )
         }
     }
     if (open) {
@@ -234,6 +244,12 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
                         }
                     }
                 }
+            }
+        }
+        // Only after a reset, so nothing sits stranded at the bottom of a month.
+        if (undo != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { doUndo() }) { Text("Undo reset", style = MaterialTheme.typography.labelMedium) }
             }
         }
     }

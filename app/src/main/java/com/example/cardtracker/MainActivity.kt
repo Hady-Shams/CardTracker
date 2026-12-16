@@ -448,7 +448,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             })
                             if (cardsMode == 3) {
                                 val nArch = investAccounts.count { it.archived }
-                                DropdownMenuItem(text = { Text(if (showInvestArchive) "Hide archived" else "Archive ($nArch)") }, onClick = { topMenu = false; showInvestTrash = false; showInvestArchive = !showInvestArchive })
+                                DropdownMenuItem(text = { Text("Archive ($nArch)") }, onClick = { topMenu = false; showInvestTrash = false; showInvestArchive = true })
                                 DropdownMenuItem(text = { Text("Trash" + if (investTrash.isNotEmpty()) " (${investTrash.size})" else "") }, onClick = { topMenu = false; showInvestArchive = false; showInvestTrash = true })
                             } else {
                                 DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
@@ -635,9 +635,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 )
             }
             if (cardsMode == 3 && !showInvestTrash && showInvestArchive) item(key = "investarch") {
-                InvestArchivedList(investAccounts, investEntries, transfers)
+                InvestArchivePage(investAccounts, investEntries, transfers, onBack = { showInvestArchive = false })
             }
-            if (cardsMode == 3 && !showInvestTrash) item(key = "investpage") {
+            if (cardsMode == 3 && !showInvestTrash && !showInvestArchive) item(key = "investpage") {
                 InvestPage(
                     investAccounts, investEntries, transfers,
                     onSaveAccount = { vm.saveInvestAccount(it) }, onTrashAccount = { vm.trashInvestAccount(it) },
