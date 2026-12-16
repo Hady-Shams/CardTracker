@@ -635,7 +635,15 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 )
             }
             if (cardsMode == 3 && !showInvestTrash && showInvestArchive) item(key = "investarch") {
-                InvestArchivePage(investAccounts, investEntries, transfers, onBack = { showInvestArchive = false })
+                InvestArchivePage(
+                    investAccounts, investEntries, transfers,
+                    onSaveAccount = { vm.saveInvestAccount(it) }, onTrashAccount = { vm.trashInvestAccount(it) },
+                    onSaveEntry = { vm.saveInvestEntry(it) }, onDeleteEntry = { vm.deleteInvestEntry(it) },
+                    onTransferIn = { transferPresetTo = "I:" + it.id; transferTarget = Triple(null, null, 0) },
+                    onTransferOut = { transferPresetTo = null; transferTarget = Triple(null, "I:" + it.id, 0) },
+                    onEditTransfer = { transferPresetTo = null; transferTarget = Triple(it, null, 0) },
+                    onBack = { showInvestArchive = false }
+                )
             }
             if (cardsMode == 3 && !showInvestTrash && !showInvestArchive) item(key = "investpage") {
                 InvestPage(

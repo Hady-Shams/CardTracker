@@ -191,7 +191,7 @@ private fun InvestAccountCard(s: InvestSummary, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(s.account.name + if (s.account.archived) " (archived)" else "", fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(s.account.name, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text("Invested ${amt(s.invested)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -343,19 +343,35 @@ private fun InvestAccountPage(
     )
 }
 
-/** The archived accounts, opened from the top bar's Archive entry, laid out like the trash page. */
+/**
+ * The archived accounts, opened from the top bar's Archive entry. Rows open the account page, so an
+ * archived account can be unarchived, edited, given a value or moved back into the live list.
+ */
 @Composable
-fun InvestArchivePage(accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>, onBack: () -> Unit) {
+fun InvestArchivePage(
+    accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>,
+    onSaveAccount: (InvestAccount) -> Unit, onTrashAccount: (InvestAccount) -> Unit,
+    onSaveEntry: (InvestEntry) -> Unit, onDeleteEntry: (InvestEntry) -> Unit,
+    onTransferIn: (InvestAccount) -> Unit, onTransferOut: (InvestAccount) -> Unit, onEditTransfer: (Transfer) -> Unit,
+    onBack: () -> Unit
+) {
     val archived = accounts.filter { it.archived }
+    var openId by remember { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Invest archive", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            TextButton(onClick = onBack) { Text("Back") }
-        }
+        ArchiveHeader("Invest archive", onBack)
         if (archived.isEmpty()) Text("No archived accounts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        archived.forEach { a -> InvestAccountCard(Invest.summary(a, entries, transfers)) {} }
-        Text("Open a live account to unarchive it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        archived.forEach { a -> InvestAccountCard(Invest.summary(a, entries, transfers)) { openId = a.id } }
     }
+    val open = accounts.firstOrNull { it.id == openId }
+    if (open != null) InvestAccountPage(
+        open, entries.filter { it.accountId == open.id }, transfers, accounts,
+        onClose = { openId = null }, onSaveAccount = onSaveAccount,
+        onDelete = { onTrashAccount(open); openId = null },
+        onSaveEntry = onSaveEntry, onDeleteEntry = onDeleteEntry,
+        onTransferIn = { openId = null; onTransferIn(open) },
+        onTransferOut = { openId = null; onTransferOut(open) },
+        onEditTransfer = { openId = null; onEditTransfer(it) }
+    )
 }
 
 /**

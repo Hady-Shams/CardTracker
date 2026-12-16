@@ -380,14 +380,20 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
     }
 }
 
+/** The one archive header, used by all four archives: title on the left, a Back button alone on the right. */
+@Composable
+fun ArchiveHeader(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        TextButton(onClick = onBack) { Text("Back") }
+    }
+}
+
 /** Full-screen archive of one page: year groups, then month groups, rows dimmed with their card chip. */
 @Composable
 fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("\u2190 Back") }
-            Text(title, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-        }
+        ArchiveHeader(title, onBack)
         if (lines.isEmpty()) Text("Nothing archived yet. Swipe left on a transaction and tap Archive.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         val sorted = lines.sortedByDescending { it.eff() }
         val years = sorted.groupBy { it.date.take(4) }
