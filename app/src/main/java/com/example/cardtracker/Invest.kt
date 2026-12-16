@@ -39,7 +39,9 @@ data class InvestAccount(
     val startBalance: Double,
     val color: Int,
     val sortOrder: Int,
-    val archived: Boolean
+    val archived: Boolean,
+    /** Set when the account sits in the Invest trash; null for a live account. */
+    val deletedAt: Long? = null
 )
 
 /** A value the user typed for an account on a date. */
@@ -60,9 +62,13 @@ data class InvestEntry(
 
 @Dao
 interface InvestDao {
-    @Query("SELECT * FROM invest_accounts ORDER BY sortOrder, id") fun observeAccounts(): Flow<List<InvestAccount>>
+    @Query("SELECT * FROM invest_accounts WHERE deletedAt IS NULL ORDER BY sortOrder, id") fun observeAccounts(): Flow<List<InvestAccount>>
+    @Query("SELECT * FROM invest_accounts WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC, id DESC") fun observeTrash(): Flow<List<InvestAccount>>
     @Query("SELECT * FROM invest_entries ORDER BY date, id") fun observeEntries(): Flow<List<InvestEntry>>
-    @Query("SELECT * FROM invest_accounts ORDER BY sortOrder, id") suspend fun accounts(): List<InvestAccount>
+    @Query("SELECT * FROM invest_accounts WHERE deletedAt IS NULL ORDER BY sortOrder, id") suspend fun accounts(): List<InvestAccount>
+    @Query("SELECT * FROM invest_accounts ORDER BY sortOrder, id") suspend fun allAccounts(): List<InvestAccount>
+    @Query("UPDATE invest_accounts SET deletedAt = :ts WHERE id = :id") suspend fun trashAccount(id: Int, ts: Long)
+    @Query("UPDATE invest_accounts SET deletedAt = NULL WHERE id = :id") suspend fun restoreAccount(id: Int)
     @Query("SELECT * FROM invest_entries ORDER BY date, id") suspend fun entries(): List<InvestEntry>
     @Insert suspend fun insertAccount(a: InvestAccount): Long
     @Update suspend fun updateAccount(a: InvestAccount)
@@ -145,12 +151,11 @@ fun TotalWealthCard(value: Double, invested: Double, modifier: Modifier = Modifi
 @Composable
 fun InvestPage(
     accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>,
-    onSaveAccount: (InvestAccount) -> Unit, onDeleteAccount: (InvestAccount) -> Unit,
+    onSaveAccount: (InvestAccount) -> Unit, onTrashAccount: (InvestAccount) -> Unit,
     onSaveEntry: (InvestEntry) -> Unit, onDeleteEntry: (InvestEntry) -> Unit,
     onTransferIn: (InvestAccount) -> Unit, onTransferOut: (InvestAccount) -> Unit, onEditTransfer: (Transfer) -> Unit,
     toast: (String) -> Unit
 ) {
-    var showArchived by remember { mutableStateOf(false) }
     var addAccount by remember { mutableStateOf(false) }
     var openId by remember { mutableStateOf<Int?>(null) }
     val live = accounts.filter { !it.archived }
@@ -162,12 +167,10 @@ fun InvestPage(
         TotalWealthCard(totalValue, totalInvested)
         if (sums.isEmpty()) Text("No investment accounts yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         sums.forEach { s -> InvestAccountCard(s) { openId = s.account.id } }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        // Archive and Trash live in the top bar's dots, like every other tab.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             OutlinedButton(onClick = { addAccount = true }) { Text("+ Account") }
-            val nArch = accounts.count { it.archived }
-            if (nArch > 0) TextButton(onClick = { showArchived = !showArchived }) { Text(if (showArchived) "Hide archived" else "Archived ($nArch)") }
         }
-        if (showArchived) accounts.filter { it.archived }.forEach { a -> InvestAccountCard(Invest.summary(a, entries, transfers)) { openId = a.id } }
     }
 
     if (addAccount) InvestAccountDialog(null, onDismiss = { addAccount = false }, onSave = { onSaveAccount(it); addAccount = false })
@@ -175,10 +178,7 @@ fun InvestPage(
     if (open != null) InvestAccountPage(
         open, entries.filter { it.accountId == open.id }, transfers, accounts,
         onClose = { openId = null }, onSaveAccount = onSaveAccount,
-        onDelete = {
-            val used = transfers.any { it.fromRef == "I:${open.id}" || it.toRef == "I:${open.id}" }
-            if (used) toast("This account has transfers. Archive it instead.") else { onDeleteAccount(open); openId = null }
-        },
+        onDelete = { onTrashAccount(open); openId = null },
         onSaveEntry = onSaveEntry, onDeleteEntry = onDeleteEntry,
         onTransferIn = { openId = null; onTransferIn(open) }, onTransferOut = { openId = null; onTransferOut(open) }, onEditTransfer = { openId = null; onEditTransfer(it) }
     )
@@ -337,10 +337,53 @@ private fun InvestAccountPage(
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete ${account.name}?") },
-        text = { Text("An account with transfers cannot be deleted, archive it instead. Typed values are removed with the account.") },
+        text = { Text("It moves to the Invest trash. You can restore it from there.") },
         confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
     )
+}
+
+/** The archived accounts, shown from the top bar's Archive entry on the Invest segment. */
+@Composable
+fun InvestArchivedList(accounts: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>) {
+    val archived = accounts.filter { it.archived }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (archived.isEmpty()) Text("No archived accounts.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        archived.forEach { a -> InvestAccountCard(Invest.summary(a, entries, transfers)) {} }
+        Text("Open a live account to unarchive it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * The Invest trash. Restoring is always possible. Deleting for good is refused while the account has
+ * transfers, because those transfers would be left pointing at an account that no longer exists.
+ */
+@Composable
+fun InvestTrashPage(
+    trashed: List<InvestAccount>, entries: List<InvestEntry>, transfers: List<Transfer>,
+    onRestore: (InvestAccount) -> Unit, onPurge: (InvestAccount) -> Unit, onBack: () -> Unit, toast: (String) -> Unit
+) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("Invest trash", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onBack) { Text("Back") }
+        }
+        if (trashed.isEmpty()) Text("Nothing here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        trashed.forEach { a ->
+            val used = transfers.any { it.fromRef == "I:" + a.id || it.toRef == "I:" + a.id }
+            val s = Invest.summary(a, entries, transfers)
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp)) {
+                Text(a.name, fontWeight = FontWeight.SemiBold)
+                Text("Value " + amt(s.value) + "  \u2022  Invested " + amt(s.invested), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onRestore(a) }) { Text("Restore") }
+                    TextButton(onClick = {
+                        if (used) toast("This account has transfers. Restore it and archive it instead.") else onPurge(a)
+                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                }
+            }
+        }
+    }
 }
 
 private fun simpleRef(ref: String): String = when {

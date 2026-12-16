@@ -118,7 +118,7 @@ object Backup {
             put("id", t.id); put("fromRef", t.fromRef); put("toRef", t.toRef); put("amount", t.amount); put("fee", t.fee); put("date", t.date); put("note", t.note)
             put("smsKey", t.smsKey ?: JSONObject.NULL); put("purchaseId", t.purchaseId ?: JSONObject.NULL); put("feePurchaseId", t.feePurchaseId ?: JSONObject.NULL); put("archived", t.archived); put("rank", t.rank); put("smsBody", t.smsBody ?: JSONObject.NULL) }) } })
         if (photos != null) root.put("photos", JSONObject().also { o -> photos.forEach { (k, v) -> o.put(k, v) } })
-        root.put("investAccounts", JSONArray().also { a -> investAccounts.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("name", x.name); put("startBalance", x.startBalance); put("color", x.color); put("sortOrder", x.sortOrder); put("archived", x.archived) }) } })
+        root.put("investAccounts", JSONArray().also { a -> investAccounts.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("name", x.name); put("startBalance", x.startBalance); put("color", x.color); put("sortOrder", x.sortOrder); put("archived", x.archived); put("deletedAt", x.deletedAt ?: JSONObject.NULL) }) } })
         root.put("investEntries", JSONArray().also { a -> investEntries.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("accountId", x.accountId); put("date", x.date); put("value", x.value); put("note", x.note); put("transfersAtEntry", x.transfersAtEntry) }) } })
         root.put("deletedSmsKeys", JSONArray().also { a -> deletedSmsKeys.forEach { a.put(it) } })
         return root.toString(2)
@@ -191,7 +191,8 @@ object Backup {
         val ph = root.optJSONObject("photos")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: emptyMap()
         val dk = root.optJSONArray("deletedSmsKeys")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val ia = root.optJSONArray("investAccounts")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
-            InvestAccount(id = o.getInt("id"), name = o.getString("name"), startBalance = o.optDouble("startBalance", 0.0), color = o.optInt("color", 0xFF5B6CFF.toInt()), sortOrder = o.optInt("sortOrder", 0), archived = o.optBoolean("archived", false)) } } } ?: emptyList()
+            InvestAccount(id = o.getInt("id"), name = o.getString("name"), startBalance = o.optDouble("startBalance", 0.0), color = o.optInt("color", 0xFF5B6CFF.toInt()), sortOrder = o.optInt("sortOrder", 0), archived = o.optBoolean("archived", false),
+                deletedAt = if (!o.has("deletedAt") || o.isNull("deletedAt")) null else o.getLong("deletedAt")) } } } ?: emptyList()
         // A file written before values carried their own transfer snapshot has no such field:
         // those entries get the snapshot today's rule implies, so the numbers do not move.
         val ieRaw = root.optJSONArray("investEntries")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->

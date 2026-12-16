@@ -193,11 +193,15 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val transfers by vm.transfers.collectAsState()
     val investAccounts by vm.investAccounts.collectAsState()
     val investEntries by vm.investEntries.collectAsState()
+    val investTrash by vm.investTrash.collectAsState()
+    var showInvestArchive by remember { mutableStateOf(false) }
+    var showInvestTrash by remember { mutableStateOf(false) }
     // One number for both the Invest segment header and the Home card: they cannot disagree.
     val investSums = investAccounts.filter { !it.archived }.map { Invest.summary(it, investEntries, transfers) }
     val investTotal = investSums.sumOf { it.value }
     val investInvested = investSums.sumOf { it.invested }
-    InvestNames.map = investAccounts.associate { "I:" + it.id to it.name }
+    // Trashed accounts keep their names so old transfers still read properly.
+    InvestNames.map = (investAccounts + investTrash).associate { "I:" + it.id to it.name }
     var transferPresetTo by remember { mutableStateOf<String?>(null) }
     val cashStart by vm.cashStart.collectAsState()
     val spendPurchases = purchases.filter { !it.isTransfer }
@@ -266,7 +270,12 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val sumDebit = rememberSum()
     val sumCash = rememberSum()
     var syncPrompt by remember { mutableStateOf<Pair<Expense, List<RecurringSync.Candidate>>?>(null) }
-    androidx.compose.runtime.LaunchedEffect(tab, cardsMode) { sumHome.clear(); sumCredit.clear(); sumDebit.clear(); sumCash.clear() }
+    androidx.compose.runtime.LaunchedEffect(tab, cardsMode) {
+        sumHome.clear(); sumCredit.clear(); sumDebit.clear(); sumCash.clear()
+        // Leaving the Invest segment closes its archive and trash views.
+        showInvestArchive = false
+        showInvestTrash = false
+    }
     var expenseTarget by remember { mutableStateOf<Pair<Expense?, String>?>(null) }
     LaunchedEffect(Unit) {
         if (MainActivity.pendingAddExpense) {
@@ -437,8 +446,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 topMenu = false
                                 showSmsSenders = true
                             })
-                            if (cardsMode != 3) DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
-                            DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
+                            if (cardsMode == 3) {
+                                val nArch = investAccounts.count { it.archived }
+                                DropdownMenuItem(text = { Text(if (showInvestArchive) "Hide archived" else "Archive ($nArch)") }, onClick = { topMenu = false; showInvestTrash = false; showInvestArchive = !showInvestArchive })
+                                DropdownMenuItem(text = { Text("Trash" + if (investTrash.isNotEmpty()) " (${investTrash.size})" else "") }, onClick = { topMenu = false; showInvestArchive = false; showInvestTrash = true })
+                            } else {
+                                DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
+                                DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
+                            }
                         }
                     }
                     Spacer(Modifier.width(8.dp))
@@ -612,10 +627,20 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo
                 )
             }
-            if (cardsMode == 3) item(key = "investpage") {
+            if (cardsMode == 3 && showInvestTrash) item(key = "investtrash") {
+                InvestTrashPage(
+                    investTrash, investEntries, transfers,
+                    onRestore = { vm.restoreInvestAccount(it) }, onPurge = { vm.purgeInvestAccount(it) },
+                    onBack = { showInvestTrash = false }, toast = { vm.message.value = it }
+                )
+            }
+            if (cardsMode == 3 && !showInvestTrash && showInvestArchive) item(key = "investarch") {
+                InvestArchivedList(investAccounts, investEntries, transfers)
+            }
+            if (cardsMode == 3 && !showInvestTrash) item(key = "investpage") {
                 InvestPage(
                     investAccounts, investEntries, transfers,
-                    onSaveAccount = { vm.saveInvestAccount(it) }, onDeleteAccount = { vm.deleteInvestAccount(it) },
+                    onSaveAccount = { vm.saveInvestAccount(it) }, onTrashAccount = { vm.trashInvestAccount(it) },
                     onSaveEntry = { vm.saveInvestEntry(it) }, onDeleteEntry = { vm.deleteInvestEntry(it) },
                     onTransferIn = { transferPresetTo = "I:" + it.id; transferTarget = Triple(null, null, 0) },
                     onTransferOut = { transferPresetTo = null; transferTarget = Triple(null, "I:" + it.id, 0) },

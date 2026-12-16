@@ -810,15 +810,21 @@ fun HeaderPill(text: String, filled: Boolean, onClick: () -> Unit) {
 
 /** The "..." next to the sort button in a Transactions card; holds "Group header color". */
 @Composable
-fun HeaderColorMenu(onHeaderColor: () -> Unit) {
+fun OverflowMenu(items: List<Pair<String, () -> Unit>>, fontSize: androidx.compose.ui.unit.TextUnit = 16.sp) {
     var open by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { open = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        TextButton(onClick = { open = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = fontSize) }
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            androidx.compose.material3.DropdownMenuItem(text = { Text("Group header color") }, onClick = { open = false; onHeaderColor() })
+            items.forEach { (label, action) ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = { open = false; action() })
+            }
         }
     }
 }
+
+/** The Transactions header's dots: one entry, the group header colour. */
+@Composable
+fun HeaderColorMenu(onHeaderColor: () -> Unit) = OverflowMenu(listOf("Group header color" to onHeaderColor))
 
 
 /** Long-press the card for a moment, then drag left/right: the card follows the finger (onDrag gets the pixel offset)

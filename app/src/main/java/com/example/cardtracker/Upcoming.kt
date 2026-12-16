@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -118,11 +119,13 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
                     Text("Tap an amount to sum it. Long-press a row to move it inside its month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val month = items.filter { Upcoming.isThisMonth(it, today) }
                     val later = items.filter { Upcoming.isLater(it, today) }
-                    Section("This Month", month, today, sum, ctx)
+                    // This Month can hold overdue rows from an earlier month; its reset belongs to the
+                    // current month only, so an earlier month keeps the order he gave it.
+                    Section("This Month", month, today, sum, ctx, listOf(YearMonth.from(today)))
                     if (later.isNotEmpty()) {
                         Text("Later", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         later.groupBy { YearMonth.from(it.date) }.toSortedMap().forEach { (ym, list) ->
-                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx) }
+                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx, listOf(ym)) }
                         }
                     }
                     Text("Credit bills are the unpaid amounts per card and pay date. Recurring payments come from the Plan page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -140,7 +143,7 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
  * when it becomes "This Month".
  */
 @Composable
-private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState, ctx: android.content.Context) {
+private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState, ctx: android.content.Context, resetMonths: List<YearMonth>) {
     var open by remember { mutableStateOf(false) }
     val months = list.map { YearMonth.from(it.date) }.distinct().sorted()
     var orders by remember(months) { mutableStateOf(months.associateWith { Prefs.upcomingOrder(ctx, it.toString()) }) }
@@ -150,15 +153,38 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
 
     val display = months.flatMap { ym -> Upcoming.arrange(list.filter { YearMonth.from(it.date) == ym }, orders[ym].orEmpty()) }
     val shown = drag ?: display
-    val hasOrder = months.any { orders[it].orEmpty().isNotEmpty() }
+    // Only the months this section resets decide whether the dots are worth showing.
+    val targets = resetMonths.filter { it in months }
+    val hasOrder = targets.any { orders[it].orEmpty().isNotEmpty() }
 
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
-            .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+            .clickable { open = !open }.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
         Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
+        if (hasOrder || undo != null) {
+            // Reset lives here now, with Undo beside it right after a reset.
+            val doReset: () -> Unit = {
+                undo = targets.map { it to orders[it].orEmpty() }
+                targets.forEach { Prefs.clearUpcomingOrder(ctx, it.toString()) }
+                orders = orders.toMutableMap().apply { targets.forEach { m -> put(m, emptyList()) } }
+                drag = null
+            }
+            val doUndo: () -> Unit = {
+                val saved = undo
+                if (saved != null) {
+                    saved.forEach { (m, keys) -> Prefs.setUpcomingOrder(ctx, m.toString(), keys) }
+                    orders = orders.toMutableMap().apply { saved.forEach { (m, keys) -> put(m, keys) } }
+                    undo = null
+                }
+            }
+            val menu: List<Pair<String, () -> Unit>> =
+                if (undo != null) listOf("Reset order" to doReset, "Undo reset" to doUndo)
+                else listOf("Reset order" to doReset)
+            OverflowMenu(menu, fontSize = 14.sp)
+        }
     }
     if (open) {
         if (shown.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
@@ -207,23 +233,6 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
                             SumAmount(amt(i.amount), i.date.toString() + "|" + i.label + "|" + i.recurring, sum, i.amount, MaterialTheme.colorScheme.onSurface)
                         }
                     }
-                }
-            }
-        }
-        if (hasOrder) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = {
-                    undo = months.map { it to orders[it].orEmpty() }
-                    months.forEach { Prefs.clearUpcomingOrder(ctx, it.toString()) }
-                    orders = months.associateWith { emptyList<String>() }
-                    drag = null
-                }) { Text("Reset order", style = MaterialTheme.typography.labelMedium) }
-                undo?.let { saved ->
-                    TextButton(onClick = {
-                        saved.forEach { (m, keys) -> Prefs.setUpcomingOrder(ctx, m.toString(), keys) }
-                        orders = months.associateWith { m -> saved.firstOrNull { it.first == m }?.second.orEmpty() }
-                        undo = null
-                    }) { Text("Undo", style = MaterialTheme.typography.labelMedium) }
                 }
             }
         }

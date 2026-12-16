@@ -48,11 +48,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val investEntries: StateFlow<List<InvestEntry>> = db.investDao().observeEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    /** Deleted investment accounts, kept here until restored or deleted for good. */
+    val investTrash: StateFlow<List<InvestAccount>> = db.investDao().observeTrash()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun saveInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
         if (a.id == 0) db.investDao().insertAccount(a.copy(sortOrder = (db.investDao().accounts().maxOfOrNull { it.sortOrder } ?: -1) + 1)) else db.investDao().updateAccount(a)
     }
-    fun deleteInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
+    /** Moves an account to the Invest trash; nothing is lost and it can be restored. */
+    fun trashInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
+        db.investDao().trashAccount(a.id, System.currentTimeMillis())
+    }
+    fun restoreInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
+        db.investDao().restoreAccount(a.id)
+    }
+    /** Deletes for good, typed values included. Only offered for an account with no transfers. */
+    fun purgeInvestAccount(a: InvestAccount) = viewModelScope.launch(Dispatchers.IO) {
         db.withTransaction { db.investDao().deleteEntriesOf(a.id); db.investDao().deleteAccount(a) }
     }
     fun saveInvestEntry(e: InvestEntry) = viewModelScope.launch(Dispatchers.IO) {
@@ -554,7 +565,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         try {
             withContext(Dispatchers.IO) {
                 val (vName, vCode) = Backup.appVersion(getApplication())
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all(), db.investDao().accounts(), db.investDao().entries(), vName, vCode)
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all(), db.investDao().allAccounts(), db.investDao().entries(), vName, vCode)
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
