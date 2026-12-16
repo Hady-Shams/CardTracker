@@ -4,10 +4,75 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Backup {
-    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), recurring: List<Recurring> = emptyList(), income: List<Income> = emptyList(), settings: JSONObject? = null, debitCards: List<DebitCard> = emptyList(), deposits: List<DebitDeposit> = emptyList(), transfers: List<Transfer> = emptyList(), photos: Map<String, String>? = null, deletedSmsKeys: List<String> = emptyList(), investAccounts: List<InvestAccount> = emptyList(), investEntries: List<InvestEntry> = emptyList()): String {
+    /** Bump only when the file shape changes in a way this build cannot read. */
+    const val FORMAT = 1
+
+    const val NOT_A_BACKUP = "This file is not an Expenses Tracker backup. Choose the .json file the app exported (Expenses-Tracker-backup-<date>.json)."
+
+    /** The app version that wrote an export, for the marker new files carry. */
+    fun appVersion(ctx: android.content.Context): Pair<String, Int> = runCatching {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        val code = if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt()
+        else @Suppress("DEPRECATION") pi.versionCode
+        (pi.versionName ?: "") to code
+    }.getOrDefault("" to 0)
+
+    /** What a backup holds, shown before anything is replaced. */
+    data class Summary(
+        val cards: Int, val purchases: Int, val expenses: Int, val debitCards: Int,
+        val deposits: Int, val transfers: Int, val investAccounts: Int,
+        val version: String?, val format: Int
+    ) {
+        fun countsText(): String {
+            fun n(k: Int, one: String, many: String) = "$k " + if (k == 1) one else many
+            val parts = mutableListOf(n(cards, "card", "cards"), n(purchases, "purchase", "purchases"), n(expenses, "expense", "expenses"))
+            if (debitCards > 0) parts += n(debitCards, "debit card", "debit cards")
+            if (deposits > 0) parts += n(deposits, "deposit", "deposits")
+            if (investAccounts > 0) parts += n(investAccounts, "investment account", "investment accounts")
+            return "This file holds " + parts.joinToString(", ") + "."
+        }
+    }
+
+    /** Result of reading a picked file: either something restorable, or a plain reason why not. */
+    sealed class Inspect {
+        data class Ok(val data: Data, val summary: Summary) : Inspect()
+        data class Bad(val reason: String) : Inspect()
+    }
+
+    /**
+     * Reads a picked file and decides whether it is a backup this build can restore, without
+     * touching the database. Every refusal says why, so the dialog can explain it.
+     */
+    fun inspect(text: String): Inspect {
+        if (!text.trimStart().startsWith("{")) return Inspect.Bad(NOT_A_BACKUP)
+        val root = try { JSONObject(text) } catch (_: Exception) {
+            return Inspect.Bad("This file is not readable as a backup. Nothing was changed.")
+        }
+        val app = if (root.has("app") && !root.isNull("app")) root.optString("app") else null
+        if (app != null && app != "CardTracker") {
+            return Inspect.Bad("This file was made by a different app, not Expenses Tracker. Nothing was changed.")
+        }
+        if (!root.has("cards")) {
+            return Inspect.Bad("This file has no card list, so it is not an Expenses Tracker backup. Nothing was changed.")
+        }
+        val format = root.optInt("format", FORMAT)
+        if (format > FORMAT) {
+            return Inspect.Bad("This backup was made by a newer version of Expenses Tracker. Update the app, then restore it. Nothing was changed.")
+        }
+        val data = try { parse(text) } catch (e: Exception) {
+            return Inspect.Bad("This backup is damaged and could not be read. Nothing was changed.")
+        }
+        val version = root.optString("version", "").ifBlank { null }
+        return Inspect.Ok(data, Summary(data.cards.size, data.purchases.size, data.expenses.size,
+            data.debitCards.size, data.deposits.size, data.transfers.size, data.investAccounts.size, version, format))
+    }
+
+    fun toJson(cards: List<Card>, purchases: List<Purchase>, expenses: List<Expense> = emptyList(), recurring: List<Recurring> = emptyList(), income: List<Income> = emptyList(), settings: JSONObject? = null, debitCards: List<DebitCard> = emptyList(), deposits: List<DebitDeposit> = emptyList(), transfers: List<Transfer> = emptyList(), photos: Map<String, String>? = null, deletedSmsKeys: List<String> = emptyList(), investAccounts: List<InvestAccount> = emptyList(), investEntries: List<InvestEntry> = emptyList(), version: String = "", versionCode: Int = 0): String {
         val root = JSONObject()
         root.put("app", "CardTracker")
-        root.put("format", 1)
+        root.put("format", FORMAT)
+        root.put("version", version)
+        root.put("versionCode", versionCode)
         val ca = JSONArray()
         cards.forEach { c ->
             ca.put(JSONObject().apply {
@@ -54,7 +119,7 @@ object Backup {
             put("smsKey", t.smsKey ?: JSONObject.NULL); put("purchaseId", t.purchaseId ?: JSONObject.NULL); put("feePurchaseId", t.feePurchaseId ?: JSONObject.NULL); put("archived", t.archived); put("rank", t.rank); put("smsBody", t.smsBody ?: JSONObject.NULL) }) } })
         if (photos != null) root.put("photos", JSONObject().also { o -> photos.forEach { (k, v) -> o.put(k, v) } })
         root.put("investAccounts", JSONArray().also { a -> investAccounts.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("name", x.name); put("startBalance", x.startBalance); put("color", x.color); put("sortOrder", x.sortOrder); put("archived", x.archived) }) } })
-        root.put("investEntries", JSONArray().also { a -> investEntries.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("accountId", x.accountId); put("date", x.date); put("value", x.value); put("note", x.note) }) } })
+        root.put("investEntries", JSONArray().also { a -> investEntries.forEach { x -> a.put(JSONObject().apply { put("id", x.id); put("accountId", x.accountId); put("date", x.date); put("value", x.value); put("note", x.note); put("transfersAtEntry", x.transfersAtEntry) }) } })
         root.put("deletedSmsKeys", JSONArray().also { a -> deletedSmsKeys.forEach { a.put(it) } })
         return root.toString(2)
     }
@@ -65,7 +130,9 @@ object Backup {
 
     fun parse(text: String): Data {
         val root = JSONObject(text)
-        require(root.optString("app") == "CardTracker") { "Not an Expenses Tracker backup" }
+        val app = root.optString("app", "")
+        // New files carry the marker; files from before it are accepted by their structure.
+        require(app == "CardTracker" || (app.isEmpty() && root.has("cards"))) { "Not an Expenses Tracker backup" }
         val cards = (0 until root.getJSONArray("cards").length()).map { i ->
             val o = root.getJSONArray("cards").getJSONObject(i)
             Card(
@@ -125,8 +192,12 @@ object Backup {
         val dk = root.optJSONArray("deletedSmsKeys")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList()
         val ia = root.optJSONArray("investAccounts")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
             InvestAccount(id = o.getInt("id"), name = o.getString("name"), startBalance = o.optDouble("startBalance", 0.0), color = o.optInt("color", 0xFF5B6CFF.toInt()), sortOrder = o.optInt("sortOrder", 0), archived = o.optBoolean("archived", false)) } } } ?: emptyList()
-        val ie = root.optJSONArray("investEntries")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
-            InvestEntry(id = o.getInt("id"), accountId = o.getInt("accountId"), date = o.getString("date"), value = o.getDouble("value"), note = o.optString("note", "")) } } } ?: emptyList()
+        // A file written before values carried their own transfer snapshot has no such field:
+        // those entries get the snapshot today's rule implies, so the numbers do not move.
+        val ieRaw = root.optJSONArray("investEntries")?.let { a -> (0 until a.length()).map { i -> a.getJSONObject(i).let { o ->
+            InvestEntry(id = o.getInt("id"), accountId = o.getInt("accountId"), date = o.getString("date"), value = o.getDouble("value"), note = o.optString("note", ""),
+                transfersAtEntry = o.optDouble("transfersAtEntry", 0.0)) to o.has("transfersAtEntry") } } } ?: emptyList()
+        val ie = ieRaw.map { (e, had) -> if (had) e else e.copy(transfersAtEntry = Invest.netThrough(e.accountId, tr, e.date)) }
         return Data(cards, ps, ex, rec, inc, root.optJSONObject("settings"), dc, dd, tr, ph, dk, ia, ie)
     }
 }

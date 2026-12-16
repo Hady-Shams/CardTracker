@@ -177,8 +177,16 @@ fun ExpensesPage(
         }
         if (investSlot == null) safeCard() else {
             val homePager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
+            // Page two matches page one's height exactly, so the card fills the page instead of
+            // leaving a gap under it.
+            val dens = androidx.compose.ui.platform.LocalDensity.current
+            var pageH by remember { mutableStateOf(0.dp) }
             androidx.compose.foundation.pager.HorizontalPager(homePager, pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { pg ->
-                if (pg == 0) safeCard() else investSlot()
+                if (pg == 0) {
+                    Box(Modifier.onSizeChanged { pageH = with(dens) { it.height.toDp() } }) { safeCard() }
+                } else {
+                    Box(if (pageH > 0.dp) Modifier.height(pageH) else Modifier) { investSlot() }
+                }
             }
             PagerDots(2, homePager.currentPage)
         }

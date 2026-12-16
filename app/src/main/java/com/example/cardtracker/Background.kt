@@ -80,6 +80,17 @@ object Prefs {
         e.apply()
     }
 
+    /** Manual order for one month on the Upcoming page: the row keys in the order he arranged them. */
+    fun upcomingOrder(c: Context, month: String): List<String> {
+        val j = p(c).getString("upcomingOrder_" + month, null) ?: return emptyList()
+        return try { val a = org.json.JSONArray(j); (0 until a.length()).map { a.getString(it) } } catch (_: Exception) { emptyList() }
+    }
+
+    fun setUpcomingOrder(c: Context, month: String, keys: List<String>) =
+        p(c).edit().putString("upcomingOrder_" + month, org.json.JSONArray(keys).toString()).apply()
+
+    fun clearUpcomingOrder(c: Context, month: String) = p(c).edit().remove("upcomingOrder_" + month).apply()
+
     /** Credit keeps its own switch: it opens oldest first, and never follows Home, Debit or Cash. */
     fun sortNewestCredit(c: Context): Boolean = p(c).getBoolean("sort_newest_credit", false)
     fun setSortNewestCredit(c: Context, v: Boolean) = p(c).edit().putBoolean("sort_newest_credit", v).apply()

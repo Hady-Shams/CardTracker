@@ -41,7 +41,7 @@ Paste the whole output as the value of the `KEYSTORE_BASE64` secret. Do not comm
 
 ## Local builds
 
-Without the environment variables set, `assembleRelease` falls back to the standard debug key so local builds keep working. To sign locally like CI does:
+Without the environment variables set, `assembleRelease` **fails**: the `checkReleaseSigning` task stops the build and names the missing values, so a release APK can never be signed with the throwaway debug key by accident. Debug builds (`assembleDebug`) are unaffected. To sign locally like CI does:
 
 ```bash
 KEYSTORE_FILE=/path/to/release.keystore KEYSTORE_PASSWORD=... KEY_ALIAS=cardtracker KEY_PASSWORD=... ./gradlew assembleRelease

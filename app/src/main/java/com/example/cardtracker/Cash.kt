@@ -75,10 +75,10 @@ fun CashPage(
 ) {
     val bal = cashBalanceOf(start, expenses, transfers)
     var edit by remember { mutableStateOf(false) }
-    if (edit) AmountDialog("Cash in hand", bal, { edit = false }) { onSetBalance(it, bal); edit = false }
+    if (edit) AmountDialog("Cash", bal, { edit = false }) { onSetBalance(it, bal); edit = false }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         WalletCardVisual(
-            title = "Cash in hand", last4 = null, badge = null, leftLabel = "BALANCE", leftValue = amtShort(bal),
+            title = "Cash", last4 = null, badge = null, leftLabel = "BALANCE", leftValue = amtShort(bal),
             rightLabel = "", rightValue = "", ratio = null, footer = "Tap to edit", c1 = C_CASH,
             modifier = Modifier.clickable { edit = true }
         )

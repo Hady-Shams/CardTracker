@@ -60,20 +60,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun deleteInvestEntry(e: InvestEntry) = viewModelScope.launch(Dispatchers.IO) { db.investDao().deleteEntry(e) }
 
-    fun exportInvestCsvTo(uri: Uri) = viewModelScope.launch {
-        try {
-            val csv = withContext(Dispatchers.IO) {
-                Analytics.buildInvestCsv(db.investDao().accounts(), db.investDao().entries(), db.transferDao().all(), db.cardDao().all(), db.debitDao().all())
-            }
-            withContext(Dispatchers.IO) {
-                getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(csv.toByteArray()) }
-            }
-            message.value = "Investments sheet saved"
-        } catch (e: Exception) {
-            message.value = "Investments export failed: ${e.message}"
-        }
-    }
-
     val transfers: StateFlow<List<Transfer>> = db.transferDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -567,7 +553,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportTo(uri: Uri) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) {
-                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all(), db.investDao().accounts(), db.investDao().entries())
+                val (vName, vCode) = Backup.appVersion(getApplication())
+                val json = Backup.toJson(db.cardDao().all(), db.purchaseDao().everything(), db.expenseDao().all(), db.recurringDao().all(), db.incomeDao().all(), Prefs.exportAll(getApplication()), db.debitDao().all(), db.debitDao().allDeposits(), db.transferDao().all(), photoMap(), db.deletedSmsDao().all(), db.investDao().accounts(), db.investDao().entries(), vName, vCode)
                 getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(json.toByteArray()) }
             }
             message.value = "Backup saved"
@@ -595,13 +582,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun restoreFrom(uri: Uri) = viewModelScope.launch {
-        try {
-            val data = withContext(Dispatchers.IO) {
-                val text = getApplication<Application>().contentResolver.openInputStream(uri)!!.use { String(it.readBytes()) }
-                if (!text.trimStart().startsWith("{")) throw IllegalArgumentException("This file is not an Expenses Tracker backup. Choose the .json file the app exported (Expenses-Tracker-backup-<date>.json).")
-                Backup.parse(text)
+    /** Null while a picked file is being read, then what it holds or why it was refused. */
+    val restorePreview = MutableStateFlow<Backup.Inspect?>(null)
+
+    /** Reads the picked file and works out what it holds. Nothing in the database is touched here. */
+    fun inspectRestore(uri: Uri) = viewModelScope.launch {
+        restorePreview.value = null
+        val result = withContext(Dispatchers.IO) {
+            try {
+                val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use { String(it.readBytes()) }
+                if (text == null) Backup.Inspect.Bad("The file could not be opened. Nothing was changed.")
+                else Backup.inspect(text)
+            } catch (e: Exception) {
+                Backup.Inspect.Bad("The file could not be opened. Nothing was changed.")
             }
+        }
+        restorePreview.value = result
+    }
+
+    fun clearRestorePreview() { restorePreview.value = null }
+
+    /** Replaces everything with [data], which the preview already showed. */
+    fun applyRestore(data: Backup.Data) = viewModelScope.launch {
+        try {
             withContext(Dispatchers.IO) {
                 db.withTransaction {
                     db.investDao().deleteAllEntries()
@@ -633,6 +636,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             message.value = "Restored ${data.cards.size} cards, ${data.purchases.size} purchases, ${data.expenses.size} expenses" + (if (data.settings != null) " and settings. Reopen the app to apply theme and lock." else "")
         } catch (e: Exception) {
             message.value = "Restore failed, nothing changed: ${e.message}"
+        } finally {
+            restorePreview.value = null
         }
     }
 }

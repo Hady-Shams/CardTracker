@@ -49,7 +49,13 @@ data class InvestEntry(
     val accountId: Int,
     val date: String,
     val value: Double,
-    val note: String
+    val note: String,
+    /**
+     * The account's net transfers on or before [date], at the moment this value was saved. The typed
+     * number already includes everything moved before it, so only transfers after this snapshot are
+     * added. Storing it removes the same-day ordering problem: entries and transfers carry no time.
+     */
+    @ColumnInfo(defaultValue = "0") val transfersAtEntry: Double = 0.0
 )
 
 @Dao
@@ -93,10 +99,18 @@ object Invest {
      * invested = start + transfers in - transfers out.
      * value = the last value he typed + transfers made after that date; with no typed value, value = invested.
      */
+    /** Net money moved into the account on or before [dateInclusive]: the snapshot a typed value stores. */
+    fun netThrough(id: Int, transfers: List<Transfer>, dateInclusive: String): Double {
+        val r = "I:$id"
+        return transfers.filter { it.date <= dateInclusive && it.toRef == r }.sumOf { it.amount } -
+            transfers.filter { it.date <= dateInclusive && it.fromRef == r }.sumOf { it.amount }
+    }
+
     fun summary(a: InvestAccount, entries: List<InvestEntry>, transfers: List<Transfer>): InvestSummary {
         val invested = a.startBalance + netTransfers(a.id, transfers)
         val last = entries.filter { it.accountId == a.id }.maxWithOrNull(compareBy<InvestEntry>({ it.date }, { it.id }))
-        val value = if (last == null) invested else last.value + netTransfers(a.id, transfers, last.date)
+        // Only transfers after the typed value's snapshot are new money on top of it.
+        val value = if (last == null) invested else last.value + (netTransfers(a.id, transfers) - last.transfersAtEntry)
         return InvestSummary(a, invested, value, last?.date)
     }
 
@@ -107,6 +121,26 @@ object Invest {
 private val GAIN = Color(0xFF4CC9A0)
 private val LOSS = Color(0xFFE5484D)
 private fun changeColor(v: Double) = if (v < 0) LOSS else GAIN
+
+/** The "Total wealth" header, used on the Invest segment and on Home so the two can never disagree. */
+@Composable
+fun TotalWealthCard(value: Double, invested: Double, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val change = value - invested
+    val pct = if (invested > 0.0) change / invested * 100.0 else null
+    Column(
+        modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)).padding(18.dp)
+    ) {
+        Text("Total wealth", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
+        Text("EGP ${amt(value)}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "${Invest.signed(change)}  ${Invest.pctText(pct)}".trim(),
+            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold
+        )
+        Text("Invested ${amt(invested)}", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+    }
+}
 
 @Composable
 fun InvestPage(
@@ -123,21 +157,9 @@ fun InvestPage(
     val sums = live.map { Invest.summary(it, entries, transfers) }
     val totalValue = sums.sumOf { it.value }
     val totalInvested = sums.sumOf { it.invested }
-    val totalChange = totalValue - totalInvested
-    val totalPct = if (totalInvested > 0.0) totalChange / totalInvested * 100.0 else null
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)).padding(18.dp)
-        ) {
-            Text("Total wealth", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
-            Text("EGP ${amt(totalValue)}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "${Invest.signed(totalChange)}  ${Invest.pctText(totalPct)}".trim(),
-                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold
-            )
-            Text("Invested ${amt(totalInvested)}", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
-        }
+        TotalWealthCard(totalValue, totalInvested)
         if (sums.isEmpty()) Text("No investment accounts yet", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         sums.forEach { s -> InvestAccountCard(s) { openId = s.account.id } }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -207,7 +229,7 @@ private fun InvestAccountDialog(initial: InvestAccount?, onDismiss: () -> Unit, 
 }
 
 @Composable
-private fun InvestValueDialog(initial: InvestEntry?, accountId: Int, current: Double, onDismiss: () -> Unit, onSave: (InvestEntry) -> Unit, onDelete: (() -> Unit)?) {
+private fun InvestValueDialog(initial: InvestEntry?, accountId: Int, current: Double, netNow: Double, onDismiss: () -> Unit, onSave: (InvestEntry) -> Unit, onDelete: (() -> Unit)?) {
     var value by remember { mutableStateOf(String.format(Locale.US, "%.2f", initial?.value ?: current)) }
     var date by remember { mutableStateOf(initial?.date ?: LocalDate.now().toString()) }
     var note by remember { mutableStateOf(initial?.note ?: "") }
@@ -229,7 +251,9 @@ private fun InvestValueDialog(initial: InvestEntry?, accountId: Int, current: Do
                 val v = value.replace(",", "").toDoubleOrNull()
                 val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
                 if (v == null || v < 0 || d == null) error = true
-                else onSave(InvestEntry(id = initial?.id ?: 0, accountId = accountId, date = d.toString(), value = v, note = note.trim()))
+                else onSave(InvestEntry(id = initial?.id ?: 0, accountId = accountId, date = d.toString(), value = v, note = note.trim(),
+                    // A new value records today's transfers; editing an old one keeps its own snapshot.
+                    transfersAtEntry = initial?.transfersAtEntry ?: netNow))
             }) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
@@ -306,8 +330,9 @@ private fun InvestAccountPage(
             }
         }
     }
-    if (newValue) InvestValueDialog(null, account.id, s.value, { newValue = false }, { onSaveEntry(it); newValue = false }, null)
-    valueDialog?.let { e -> InvestValueDialog(e, account.id, e.value, { valueDialog = null }, { onSaveEntry(it); valueDialog = null }, { onDeleteEntry(e); valueDialog = null }) }
+    val netNow = Invest.netTransfers(account.id, transfers)
+    if (newValue) InvestValueDialog(null, account.id, s.value, netNow, { newValue = false }, { onSaveEntry(it); newValue = false }, null)
+    valueDialog?.let { e -> InvestValueDialog(e, account.id, e.value, netNow, { valueDialog = null }, { onSaveEntry(it); valueDialog = null }, { onDeleteEntry(e); valueDialog = null }) }
     if (edit) InvestAccountDialog(account, { edit = false }, { onSaveAccount(it); edit = false })
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },

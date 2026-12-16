@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -32,7 +33,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** One payment that is coming up: a credit card bill or a recurring payment. */
-data class UpcomingItem(val date: LocalDate, val label: String, val amount: Double, val recurring: Boolean)
+data class UpcomingItem(val date: LocalDate, val label: String, val amount: Double, val recurring: Boolean, val key: String = "")
 
 object Upcoming {
     /**
@@ -41,10 +42,26 @@ object Upcoming {
      */
     fun list(cards: List<Card>, purchases: List<Purchase>, recurring: List<Recurring>, today: LocalDate): List<UpcomingItem> {
         val bills = cards.flatMap { c ->
-            Calculator.monthly(c, purchases, false).map { UpcomingItem(it.date, c.label, it.amount, false) }
+            Calculator.monthly(c, purchases, false).map { UpcomingItem(it.date, c.label, it.amount, false, "b:" + c.id) }
         }
-        val rec = recurring.map { r -> UpcomingItem(nextOccurrence(r, today), r.name, r.amount, true) }
-        return (bills + rec).sortedWith(compareBy({ it.date }, { it.label }))
+        // A card normally has one bill a month; if a short cycle ever gives it two, the extra one
+        // needs its own key so the saved order can tell them apart.
+        val perMonth = bills.groupBy { it.key + "@" + YearMonth.from(it.date) }
+        val keyed = bills.map { b ->
+            val clash = (perMonth[b.key + "@" + YearMonth.from(b.date)]?.size ?: 0) > 1
+            if (clash) b.copy(key = b.key + ":" + b.date) else b
+        }
+        val rec = recurring.map { r -> UpcomingItem(nextOccurrence(r, today), r.name, r.amount, true, "r:" + r.id) }
+        return (keyed + rec).sortedWith(compareBy({ it.date }, { it.label }))
+    }
+
+    /**
+     * One month's rows in the order he arranged: the saved sequence first, then anything new by date
+     * and label. A row that disappears keeps no place, and a new one never pushes an arranged row.
+     */
+    fun arrange(list: List<UpcomingItem>, saved: List<String>): List<UpcomingItem> {
+        val pos = saved.withIndex().associate { (i, k) -> k to i }
+        return list.sortedWith(compareBy({ pos[it.key] ?: Int.MAX_VALUE }, { it.date }, { it.label }))
     }
 
     /** This month = everything up to the end of the current month, today and any overdue item included. */
@@ -86,6 +103,7 @@ fun UpcomingCard(items: List<UpcomingItem>, today: LocalDate, onClick: () -> Uni
 fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Unit) {
     val sum = rememberSum()
     SumBackHandler(sum)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -97,14 +115,14 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
                         Text("Upcoming", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         TextButton(onClick = onClose) { Text("Close") }
                     }
-                    Text("Tap an amount to sum it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Tap an amount to sum it. Long-press a row to move it inside its month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val month = items.filter { Upcoming.isThisMonth(it, today) }
                     val later = items.filter { Upcoming.isLater(it, today) }
-                    Section("This Month", month, today, sum)
+                    Section("This Month", month, today, sum, ctx)
                     if (later.isNotEmpty()) {
                         Text("Later", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         later.groupBy { YearMonth.from(it.date) }.toSortedMap().forEach { (ym, list) ->
-                            Section(MONTH_TITLE.format(ym), list, today, sum)
+                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx) }
                         }
                     }
                     Text("Credit bills are the unpaid amounts per card and pay date. Recurring payments come from the Plan page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -116,9 +134,24 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
     }
 }
 
+/**
+ * One month group. The rows can be dragged with a long press, but only inside their own month, and
+ * each month keeps its own saved order, so a month he arranged under "Later" keeps that arrangement
+ * when it becomes "This Month".
+ */
 @Composable
-private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState) {
+private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState, ctx: android.content.Context) {
     var open by remember { mutableStateOf(false) }
+    val months = list.map { YearMonth.from(it.date) }.distinct().sorted()
+    var orders by remember(months) { mutableStateOf(months.associateWith { Prefs.upcomingOrder(ctx, it.toString()) }) }
+    var drag by remember { mutableStateOf<List<UpcomingItem>?>(null) }
+    var undo by remember { mutableStateOf<List<Pair<YearMonth, List<String>>>?>(null) }
+    val heights = remember { androidx.compose.runtime.mutableStateMapOf<String, Float>() }
+
+    val display = months.flatMap { ym -> Upcoming.arrange(list.filter { YearMonth.from(it.date) == ym }, orders[ym].orEmpty()) }
+    val shown = drag ?: display
+    val hasOrder = months.any { orders[it].orEmpty().isNotEmpty() }
+
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
             .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -128,14 +161,70 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
         Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
     }
     if (open) {
-        if (list.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
-        list.forEach { i ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(i.label, fontWeight = FontWeight.SemiBold)
-                    Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (shown.isEmpty()) Text("Nothing", style = MaterialTheme.typography.bodySmall)
+        shown.forEach { i ->
+            val ym = YearMonth.from(i.date)
+            androidx.compose.runtime.key(i.key) {
+                ReorderBox(
+                    onStep = { d ->
+                        val cur = drag ?: display
+                        val idx = cur.indexOfFirst { it.key == i.key }
+                        if (idx >= 0) {
+                            // Bounds of this row's own month: a drag can never leave it.
+                            val first = cur.indexOfFirst { YearMonth.from(it.date) == ym }
+                            val last = cur.indexOfLast { YearMonth.from(it.date) == ym }
+                            val to = idx + d
+                            if (first >= 0 && to in first..last) drag = cur.toMutableList().apply { add(to, removeAt(idx)) }
+                        }
+                    },
+                    onDrop = {
+                        val o = drag
+                        if (o != null) {
+                            val next = orders.toMutableMap()
+                            months.forEach { m ->
+                                val keys = o.filter { YearMonth.from(it.date) == m }.map { it.key }
+                                if (keys.isNotEmpty()) {
+                                    next[m] = keys
+                                    Prefs.setUpcomingOrder(ctx, m.toString(), keys)
+                                }
+                            }
+                            orders = next
+                            drag = null
+                        }
+                    },
+                    stepPx = { d ->
+                        val cur = drag ?: display
+                        val idx = cur.indexOfFirst { it.key == i.key }
+                        (cur.getOrNull(idx + d)?.let { heights[it.key] } ?: heights[i.key]) ?: 0f
+                    }
+                ) {
+                    Box(Modifier.onSizeChanged { if (it.height > 0) heights[i.key] = it.height.toFloat() }) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(i.label, fontWeight = FontWeight.SemiBold)
+                                Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            SumAmount(amt(i.amount), i.date.toString() + "|" + i.label + "|" + i.recurring, sum, i.amount, MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
                 }
-                SumAmount(amt(i.amount), i.date.toString() + "|" + i.label + "|" + i.recurring, sum, i.amount, MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (hasOrder) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    undo = months.map { it to orders[it].orEmpty() }
+                    months.forEach { Prefs.clearUpcomingOrder(ctx, it.toString()) }
+                    orders = months.associateWith { emptyList<String>() }
+                    drag = null
+                }) { Text("Reset order", style = MaterialTheme.typography.labelMedium) }
+                undo?.let { saved ->
+                    TextButton(onClick = {
+                        saved.forEach { (m, keys) -> Prefs.setUpcomingOrder(ctx, m.toString(), keys) }
+                        orders = months.associateWith { m -> saved.firstOrNull { it.first == m }?.second.orEmpty() }
+                        undo = null
+                    }) { Text("Undo", style = MaterialTheme.typography.labelMedium) }
+                }
             }
         }
     }

@@ -392,7 +392,6 @@ fun SettingsDialog(
     onExport: () -> Unit,
     onRestorePicked: () -> Unit,
     onExportCsv: () -> Unit = {},
-    onExportInvestCsv: () -> Unit = {},
     onLockChanged: (Boolean) -> Unit,
     onThemeChanged: (Boolean) -> Unit = {},
     onRepairImport: () -> Unit = {},
@@ -485,8 +484,6 @@ fun SettingsDialog(
         }
         Text("Spreadsheet: a CSV sheet of all purchases and expenses (date, type, merchant, category, amount, card) that opens in Excel / Google Sheets.", style = MaterialTheme.typography.bodySmall)
         OutlinedButton(onClick = onExportCsv) { Text("Export sheet (CSV)") }
-        Text("Investments: a separate CSV with accounts, typed values, deposits and withdrawals.", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onExportInvestCsv) { Text("Export investments (CSV)") }
         HorizontalDivider()
         Text("Home screen widget: long-press the home screen > Widgets > Card Tracker.", style = MaterialTheme.typography.bodySmall)
     }

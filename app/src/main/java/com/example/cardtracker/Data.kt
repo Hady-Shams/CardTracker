@@ -450,7 +450,27 @@ val MIGRATION_14_15 = object : androidx.room.migration.Migration(14, 15) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class, DeletedSmsKey::class, InvestAccount::class, InvestEntry::class], version = 15, exportSchema = false)
+val MIGRATION_15_16 = object : androidx.room.migration.Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE invest_entries ADD COLUMN transfersAtEntry REAL NOT NULL DEFAULT 0")
+        // Every existing value gets the snapshot the old rule assumed (transfers on or before its
+        // date), so no account changes the number it shows today.
+        val entries = mutableListOf<Triple<Int, Int, String>>()
+        db.query("SELECT id, accountId, date FROM invest_entries").use { c ->
+            while (c.moveToNext()) entries += Triple(c.getInt(0), c.getInt(1), c.getString(2) ?: "")
+        }
+        if (entries.isEmpty()) return
+        val tr = mutableListOf<Transfer>()
+        db.query("SELECT fromRef, toRef, amount, date FROM transfers").use { c ->
+            while (c.moveToNext()) tr += Transfer(fromRef = c.getString(0) ?: "", toRef = c.getString(1) ?: "", amount = c.getDouble(2), date = c.getString(3) ?: "")
+        }
+        entries.forEach { (id, accountId, date) ->
+            db.execSQL("UPDATE invest_entries SET transfersAtEntry = ? WHERE id = ?", arrayOf(Invest.netThrough(accountId, tr, date), id))
+        }
+    }
+}
+
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class, DeletedSmsKey::class, InvestAccount::class, InvestEntry::class], version = 16, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun deletedSmsDao(): DeletedSmsDao
@@ -471,7 +491,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16).build().also { INSTANCE = it }
             }
     }
 }

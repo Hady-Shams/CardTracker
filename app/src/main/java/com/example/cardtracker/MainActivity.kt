@@ -193,6 +193,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val transfers by vm.transfers.collectAsState()
     val investAccounts by vm.investAccounts.collectAsState()
     val investEntries by vm.investEntries.collectAsState()
+    // One number for both the Invest segment header and the Home card: they cannot disagree.
+    val investSums = investAccounts.filter { !it.archived }.map { Invest.summary(it, investEntries, transfers) }
+    val investTotal = investSums.sumOf { it.value }
+    val investInvested = investSums.sumOf { it.invested }
     InvestNames.map = investAccounts.associate { "I:" + it.id to it.name }
     var transferPresetTo by remember { mutableStateOf<String?>(null) }
     val cashStart by vm.cashStart.collectAsState()
@@ -220,6 +224,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val pickData by vm.pickMessages.collectAsState()
     val scope = rememberCoroutineScope()
     val message by vm.message.collectAsState()
+    val restorePreview by vm.restorePreview.collectAsState()
     val senderList by vm.senders.collectAsState()
     val today = LocalDate.now()
     val summaries = cards.map { Calculator.summarize(it, purchases, today) }
@@ -277,14 +282,12 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         uri?.let { vm.exportTo(it) }
     }
     var csvMonth by remember { mutableStateOf<java.time.YearMonth?>(null) }
-    val investCsvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
-        uri?.let { vm.exportInvestCsvTo(it) }
-    }
     val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let { vm.exportCsvTo(it, csvMonth) }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pendingRestore = uri
+        if (uri != null) vm.inspectRestore(uri)
     }
     var hasSms by remember { mutableStateOf(smsGranted(ctx)) }
     var hasNotif by remember { mutableStateOf(NotifReader.granted(ctx)) }
@@ -356,6 +359,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     val archiveLines: List<TxLine> = when (cardsMode) {
+        3 -> emptyList()   // investment accounts archive themselves, there is no row list here
         0 -> purchases.filter { it.archived }.map { p ->
             val c = cards.firstOrNull { it.id == p.cardId }
             TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, money(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true,
@@ -421,7 +425,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     Scaffold(
         topBar = {
             if (tab == 1) TopAppBar(
-                title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; else -> "Cash" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
+                title = { Text(when (cardsMode) { 0 -> "Credit"; 1 -> "Debit"; 2 -> "Cash"; else -> "Invest" }, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, maxLines = 1, softWrap = false) },
                 actions = {
                     var topMenu by remember { mutableStateOf(false) }
                     EyeButton()
@@ -429,11 +433,11 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     Box {
                         TextButton(onClick = { topMenu = true }) { Text("...", fontWeight = FontWeight.Bold, fontSize = 18.sp) }
                         DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                            if (cardsMode != 2) DropdownMenuItem(text = { Text("SMS senders") }, onClick = {
+                            if (cardsMode == 0 || cardsMode == 1) DropdownMenuItem(text = { Text("SMS senders") }, onClick = {
                                 topMenu = false
                                 showSmsSenders = true
                             })
-                            DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
+                            if (cardsMode != 3) DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
                             DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
                         }
                     }
@@ -444,7 +448,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 92.dp)) },
         floatingActionButton = {
             // Lift the add-card button above the running sum bar when one is showing.
-            if (tab == 1 && !showCal && !showArchive && cardsMode != 2) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (activeSum != null && activeSum.picked.isNotEmpty()) 142.dp else 92.dp), onClick = {
+            if (tab == 1 && !showCal && !showArchive && (cardsMode == 0 || cardsMode == 1)) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (activeSum != null && activeSum.picked.isNotEmpty()) 142.dp else 92.dp), onClick = {
                 if (cardsMode == 0) { editingCard = null; showCardDialog = true }
                 else { editingDebit = null; showDebitDialog = true }
             }) { Text("+ Add card") }
@@ -454,21 +458,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             Box(Modifier.fillMaxSize().padding(pad)) {
                 when (if (tab == 1) (if (showArchive) 11 else 10) else tab) {
                     11 -> ArchivePage(
-                        when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; else -> "Cash archive" },
+                        when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; 2 -> "Cash archive"; else -> "Invest" },
                         archiveLines, onBack = { showArchive = false }
                     )
                     0 -> ExpensesPage(
                         cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
                         investSlot = {
-                            InvestPage(
-                                investAccounts, investEntries, transfers,
-                                onSaveAccount = { vm.saveInvestAccount(it) }, onDeleteAccount = { vm.deleteInvestAccount(it) },
-                                onSaveEntry = { vm.saveInvestEntry(it) }, onDeleteEntry = { vm.deleteInvestEntry(it) },
-                                onTransferIn = { transferPresetTo = "I:" + it.id; transferTarget = Triple(null, null, 0) },
-                                onTransferOut = { transferPresetTo = null; transferTarget = Triple(null, "I:" + it.id, 0) },
-                                onEditTransfer = { transferPresetTo = null; transferTarget = Triple(it, null, 0) },
-                                toast = { vm.message.value = it }
-                            )
+                            TotalWealthCard(investTotal, investInvested, Modifier.fillMaxSize()) {
+                                // Editing lives in the Invest segment; Home only shows the number.
+                                tab = 1; cardsMode = 3; showCal = false; showArchive = false
+                            }
                         },
                         onAdd = { expenseTarget = null to it },
                         onEditExpense = { expenseTarget = it to it.type },
@@ -544,10 +543,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             MainActivity.suppress = true
                             restoreLauncher.launch(arrayOf("*/*"))
                         },
-                        onExportInvestCsv = {
-                            MainActivity.suppress = true
-                            investCsvLauncher.launch("Expenses-Tracker-investments.csv")
-                        },
                         onExportCsv = {
                             csvMonth = null
                             MainActivity.suppress = true
@@ -576,7 +571,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if ((!hasSms || !hasNotif) && cardsMode != 2) {
+            if ((!hasSms || !hasNotif) && (cardsMode == 0 || cardsMode == 1)) {
                 item(key = "srcline") {
                     Text(
                         "SMS and notification access are turned on in Settings.",
@@ -615,6 +610,17 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank, sum = sumCash,
                     headerMode = hdrModeOf("CASH"), headerCustom = hdrCustomOf("CASH"),
                     onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo
+                )
+            }
+            if (cardsMode == 3) item(key = "investpage") {
+                InvestPage(
+                    investAccounts, investEntries, transfers,
+                    onSaveAccount = { vm.saveInvestAccount(it) }, onDeleteAccount = { vm.deleteInvestAccount(it) },
+                    onSaveEntry = { vm.saveInvestEntry(it) }, onDeleteEntry = { vm.deleteInvestEntry(it) },
+                    onTransferIn = { transferPresetTo = "I:" + it.id; transferTarget = Triple(null, null, 0) },
+                    onTransferOut = { transferPresetTo = null; transferTarget = Triple(null, "I:" + it.id, 0) },
+                    onEditTransfer = { transferPresetTo = null; transferTarget = Triple(it, null, 0) },
+                    toast = { vm.message.value = it }
                 )
             }
             if (false && cardsMode == 0 && selCredit != null) item(key = "totals") {
@@ -929,14 +935,36 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             onImportDebit = { card, picked -> vm.importSelectedDebit(card, picked) }
         )
     }
-    pendingRestore?.let { uri ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { pendingRestore = null },
-            title = { Text("Restore backup?") },
-            text = { Text("This replaces ALL cards and purchases in the app with the ones in the file.") },
-            confirmButton = { TextButton(onClick = { vm.restoreFrom(uri); pendingRestore = null }) { Text("Restore") } },
-            dismissButton = { TextButton(onClick = { pendingRestore = null }) { Text("Cancel") } }
-        )
+    if (pendingRestore != null) {
+        val closeRestore = { pendingRestore = null; vm.clearRestorePreview() }
+        when (val p = restorePreview) {
+            null -> androidx.compose.material3.AlertDialog(
+                onDismissRequest = closeRestore,
+                title = { Text("Reading the file") },
+                text = { Text("Checking that this file is an Expenses Tracker backup.") },
+                confirmButton = {},
+                dismissButton = { TextButton(onClick = closeRestore) { Text("Cancel") } }
+            )
+            is Backup.Inspect.Bad -> androidx.compose.material3.AlertDialog(
+                onDismissRequest = closeRestore,
+                title = { Text("Not a backup") },
+                text = { Text(p.reason) },
+                confirmButton = { TextButton(onClick = closeRestore) { Text("OK") } }
+            )
+            is Backup.Inspect.Ok -> androidx.compose.material3.AlertDialog(
+                onDismissRequest = closeRestore,
+                title = { Text("Restore backup?") },
+                text = {
+                    Text(
+                        p.summary.countsText() +
+                            (p.summary.version?.let { " Made by version " + it + "." } ?: "") +
+                            "\n\nThis replaces ALL cards, purchases, expenses and debit cards in the app with the ones in the file."
+                    )
+                },
+                confirmButton = { TextButton(onClick = { vm.applyRestore(p.data); pendingRestore = null }) { Text("Restore") } },
+                dismissButton = { TextButton(onClick = closeRestore) { Text("Cancel") } }
+            )
+        }
     }
     LaunchedEffect(expenseTarget) { if (expenseTarget == null) expenseLocked = false }
     expenseTarget?.let { (e, type) ->
@@ -1001,26 +1029,6 @@ fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-@Composable
-fun Totals(list: List<CardSummary>) {
-    M3Card(
-        Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("All cards", style = MaterialTheme.typography.titleMedium)
-            Row(Modifier.fillMaxWidth()) {
-                Stat("Owed", money(list.sumOf { it.remaining }), Modifier.weight(1f))
-                Stat("Available", money(list.sumOf { it.available }), Modifier.weight(1f))
-            }
-            Row(Modifier.fillMaxWidth()) {
-                Stat("Total credit limit", money(list.sumOf { it.card.creditLimit }), Modifier.weight(1f))
-                Stat("Next payments total", money(list.sumOf { it.dueAmount }), Modifier.weight(1f))
-            }
-        }
     }
 }
 
@@ -1645,7 +1653,7 @@ private fun BottomBar(modifier: Modifier = Modifier, tab: Int, onSelect: (Int) -
                 .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(29.dp)),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("Expenses" to "\uD83D\uDCB5", "Cards" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
+            listOf("Expenses" to "\uD83D\uDCB5", "Wallet" to "\uD83D\uDCB3", "Plan" to "\uD83D\uDCC5", "Settings" to "\u2699").forEachIndexed { i, (label, icon) ->
                 val sel = tab == i
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clickable { onSelect(i) },

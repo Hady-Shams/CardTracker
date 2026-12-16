@@ -85,7 +85,7 @@ fun debitBalance(c: DebitCard, deposits: List<DebitDeposit>, expenses: List<Expe
 @Composable
 fun CardsSwitch(active: Int, onChange: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(3.dp)) {
-        listOf("Credit", "Debit", "Cash").forEachIndexed { i, l ->
+        listOf("Credit", "Debit", "Cash", "Invest").forEachIndexed { i, l ->
             Box(
                 Modifier.weight(1f).background(if (i == active) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(21.dp))
                     .clickable { onChange(i) }.padding(vertical = 8.dp),
@@ -636,68 +636,6 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
                 }
             }) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun DebitImportDialog(cards: List<DebitCard>, initial: DebitCard?, onImport: (DebitCard, Int) -> Unit, onDismiss: () -> Unit) {
-    var sel by remember { mutableStateOf(initial ?: cards.firstOrNull()) }
-    var periodMode by remember { mutableStateOf(0) }
-    var nDays by remember { mutableStateOf("30") }
-    var fromDate by remember { mutableStateOf("") }
-    fun dmy(t: String): java.time.LocalDate? = runCatching { java.time.LocalDate.parse(t.trim(), java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy")) }.getOrNull()
-    val effDays: Int? = if (periodMode == 0) nDays.toIntOrNull()?.takeIf { it in 1..3650 }
-    else dmy(fromDate)?.let { (java.time.temporal.ChronoUnit.DAYS.between(it, java.time.LocalDate.now()) + 1).toInt().takeIf { d -> d in 1..3650 } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Import SMS") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (cards.isEmpty()) Text("Add a debit card first (with its SMS sender and last 4 digits).")
-                else {
-                    Text("Card", style = MaterialTheme.typography.bodySmall)
-                    cards.forEach { c -> FilterChip(sel?.id == c.id, { sel = c }, { Text("${c.name} ${c.last4 ?: ""}  (${c.smsSender ?: "no sender"})") }) }
-                    Text("Period to scan", style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(periodMode == 0, { periodMode = 0 }, { Text("Last") })
-                        OutlinedTextField(value = nDays, onValueChange = { nDays = it.filter { ch -> ch.isDigit() }.take(4) }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.width(76.dp))
-                        Text("days")
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(periodMode == 1, { periodMode = 1 }, { Text("From date") })
-                        var pickDate by remember { mutableStateOf(false) }
-                        Box {
-                            OutlinedTextField(value = fromDate, onValueChange = {}, readOnly = true, singleLine = true,
-                                placeholder = { Text("Tap to pick") }, modifier = Modifier.width(130.dp))
-                            Box(Modifier.matchParentSize().clickable { periodMode = 1; pickDate = true })
-                        }
-                        if (pickDate) {
-                            val init = dmy(fromDate) ?: java.time.LocalDate.now()
-                            val dpState = rememberDatePickerState(
-                                initialSelectedDateMillis = init.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
-                            )
-                            DatePickerDialog(
-                                onDismissRequest = { pickDate = false },
-                                confirmButton = {
-                                    TextButton(onClick = {
-                                        dpState.selectedDateMillis?.let {
-                                            fromDate = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate()
-                                                .format(java.time.format.DateTimeFormatter.ofPattern("d-M-yyyy"))
-                                        }
-                                        pickDate = false
-                                    }) { Text("OK") }
-                                },
-                                dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancel") } }
-                            ) { DatePicker(state = dpState) }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(enabled = sel != null && effDays != null, onClick = { sel?.let { c -> effDays?.let { d -> onImport(c, d) } } }) { Text("Import") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
