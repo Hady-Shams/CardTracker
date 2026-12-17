@@ -217,7 +217,8 @@ fun ArchivedPage(
                         ArchiveBar(mOpen, monthLabel(m), ml.size, 10.dp, 8.dp) { mTog[m] = !mOpen }
                         if (mOpen) ml.forEach { r ->
                             androidx.compose.runtime.key(r.key) {
-                                ArchCard(r, typeColorOf(colors, r.type))
+                                // Rows share the month's line, inset from the year above them.
+                                ArchCard(r, typeColorOf(colors, r.type), Modifier.padding(start = 10.dp, end = 8.dp))
                             }
                         }
                     }
@@ -234,9 +235,9 @@ private fun monthLabel(key: String): String = runCatching {
 }.getOrDefault(key)
 
 @Composable
-private fun ArchCard(r: ArchRow, dot: Color) {
+private fun ArchCard(r: ArchRow, dot: Color, modifier: Modifier = Modifier) {
     Column(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
             .clickable { r.onOpen() }.padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

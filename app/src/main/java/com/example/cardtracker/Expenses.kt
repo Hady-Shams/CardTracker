@@ -609,14 +609,22 @@ fun MarkedPage(
     var wheelFor by remember { mutableStateOf<String?>(null) }
     var onlyColor by remember { mutableStateOf<Int?>(null) }
     var onlyType by remember { mutableStateOf("ALL") }
+    var q by remember { mutableStateOf("") }
     fun typeOfExpense(e: Expense) = if (e.type == "DEBIT") "DEBIT" else "CASH"
     fun colorOf(k: String): Color = Color(colors[k] ?: MARK_RED)
     val allKeys = markedExpenses.map { "E" + it.id } + marked.map { "P" + it.id }
     val inUse = allKeys.map { colors[it] ?: MARK_RED }.distinct().sorted()
-    val shownExpenses = markedExpenses.filter { (onlyColor == null || (colors["E" + it.id] ?: MARK_RED) == onlyColor) && (onlyType == "ALL" || onlyType == typeOfExpense(it)) }
-        .sortedByDescending { it.date }
-    val shownPurchases = marked.filter { (onlyColor == null || (colors["P" + it.id] ?: MARK_RED) == onlyColor) && (onlyType == "ALL" || onlyType == "CREDIT") }
-        .sortedByDescending { it.purchaseDate }
+    val search = q.trim().lowercase()
+    fun hit(text: String, amount: Double, date: String) =
+        search.isEmpty() || text.lowercase().contains(search) || date.contains(search) || money(amount).contains(search)
+    val shownExpenses = markedExpenses.filter {
+        (onlyColor == null || (colors["E" + it.id] ?: MARK_RED) == onlyColor) &&
+            (onlyType == "ALL" || onlyType == typeOfExpense(it)) && hit(it.merchant, it.amount, it.date)
+    }.sortedByDescending { it.date }
+    val shownPurchases = marked.filter {
+        (onlyColor == null || (colors["P" + it.id] ?: MARK_RED) == onlyColor) &&
+            (onlyType == "ALL" || onlyType == "CREDIT") && hit(it.description, it.amount - it.refunded, it.purchaseDate)
+    }.sortedByDescending { it.purchaseDate }
     val shownTotal = shownExpenses.sumOf { it.amount } + shownPurchases.sumOf { it.amount - it.refunded }
     val count = marked.size + markedExpenses.size
     androidx.compose.ui.window.Dialog(
@@ -629,6 +637,24 @@ fun MarkedPage(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ArchiveHeader("Marked" + if (count > 0) " ($count)" else "", onDismiss)
+                OutlinedTextField(
+                    value = q, onValueChange = { q = it },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
+                    placeholder = { Text("Search marked") },
+                    trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
+                )
+                // The type filter is always here, even with nothing marked, so the three pages match.
+                TypeChips(
+                    selected = onlyType,
+                    counts = mapOf(
+                        "CREDIT" to marked.size,
+                        "DEBIT" to markedExpenses.count { typeOfExpense(it) == "DEBIT" },
+                        "CASH" to markedExpenses.count { typeOfExpense(it) == "CASH" }
+                    ),
+                    colors = typeColors,
+                    onSelect = { onlyType = it },
+                    onColorsChanged = onTypeColorsChanged
+                )
                 if (count == 0) {
                     Text("Nothing marked. Swipe a row to the right on Home to mark it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
@@ -636,17 +662,6 @@ fun MarkedPage(
                         Text(if (onlyColor == null) "All marked" else "One colour", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(amt(shownTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     }
-                    TypeChips(
-                        selected = onlyType,
-                        counts = mapOf(
-                            "CREDIT" to marked.size,
-                            "DEBIT" to markedExpenses.count { typeOfExpense(it) == "DEBIT" },
-                            "CASH" to markedExpenses.count { typeOfExpense(it) == "CASH" }
-                        ),
-                        colors = typeColors,
-                        onSelect = { onlyType = it },
-                        onColorsChanged = onTypeColorsChanged
-                    )
                     // One chip per colour in use; tapping the active chip clears the filter.
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -666,6 +681,9 @@ fun MarkedPage(
                             }
                         }
                     }
+                }
+                if (count > 0 && shownExpenses.isEmpty() && shownPurchases.isEmpty()) {
+                    Text("Nothing here matches.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 shownExpenses.forEach { e ->
                     androidx.compose.runtime.key("me" + e.id) {

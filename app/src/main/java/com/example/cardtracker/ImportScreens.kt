@@ -174,13 +174,25 @@ fun TrashPage(
     showTypeFilter: Boolean = false
 ) {
     var onlyType by remember { mutableStateOf("ALL") }
-    val pShown = if (onlyType == "ALL" || onlyType == "CREDIT") trash else emptyList()
-    val eShown = expenseTrash.filter { onlyType == "ALL" || (if (it.type == "DEBIT") "DEBIT" else "CASH") == onlyType }
+    var q by remember { mutableStateOf("") }
+    val search = q.trim().lowercase()
+    fun hit(text: String, amount: Double, date: String) =
+        search.isEmpty() || text.lowercase().contains(search) || date.contains(search) || money(amount).contains(search)
+    val pShown = if (onlyType == "ALL" || onlyType == "CREDIT") trash.filter { hit(it.description, it.amount - it.refunded, it.purchaseDate) } else emptyList()
+    val eShown = expenseTrash.filter {
+        (onlyType == "ALL" || (if (it.type == "DEBIT") "DEBIT" else "CASH") == onlyType) && hit(it.merchant, it.amount, it.date)
+    }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ArchiveHeader(title, onBack)
+        OutlinedTextField(
+            value = q, onValueChange = { q = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
+            placeholder = { Text("Search trash") },
+            trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
+        )
         if (showTypeFilter) {
             TypeChips(
                 selected = onlyType,
@@ -197,7 +209,7 @@ fun TrashPage(
         if (trash.isEmpty() && expenseTrash.isEmpty()) {
             Text("Trash is empty. Swipe a purchase left, or delete an expense, to move it here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (pShown.isEmpty() && eShown.isEmpty()) {
-            Text("Nothing of this type in the trash.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Nothing here matches.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         pShown.forEach { p ->
             androidx.compose.runtime.key("p" + p.id) {
