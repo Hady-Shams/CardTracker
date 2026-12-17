@@ -27,7 +27,14 @@ object Prefs {
     fun setCashStart(c: Context, v: Double) = p(c).edit().putString("cashStart", v.toString()).apply()
     fun backupPhotos(c: Context): Boolean = p(c).getBoolean("backupPhotos", true)
     fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
-    fun budget(c: Context): Double = 0.0   // monthly budget setting was removed in 9.8
+    /** The monthly budget the Plan tab writes. Stored as a float, but older installs may hold a string. */
+    fun budget(c: Context): Double = when (val v = p(c).all["budget"]) {
+        is Float -> v.toDouble()
+        is Int -> v.toDouble()
+        is Long -> v.toDouble()
+        is String -> v.toDoubleOrNull() ?: 0.0
+        else -> 0.0
+    }
     fun setBudget(c: Context, v: Double) = p(c).edit().putFloat("budget", v.toFloat()).apply()
     fun headerColorMode(c: Context): Int = p(c).getInt("headerColorMode", 0)   // 0 = card color, 1 = app default, 2 = custom
     fun setHeaderColorMode(c: Context, v: Int) = p(c).edit().putInt("headerColorMode", v).apply()

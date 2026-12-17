@@ -467,9 +467,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     ) { pad ->
         if (tab != 1 || showCal || showArchive || showTrash) {
             Box(Modifier.fillMaxSize().padding(pad)) {
-                when (if (tab == 1) (if (showTrash) 12 else if (showArchive) 11 else 10) else tab) {
+                // Home opens the same trash page, but titled plainly: it lists Credit, Debit and Cash together.
+                when (
+                    if (tab == 1) (if (showTrash) 12 else if (showArchive) 11 else 10)
+                    else if (showTrash) 12
+                    else tab
+                ) {
                     12 -> TrashPage(
-                        when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
+                        if (tab == 0) "Trash" else when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
                         trash, expenseTrash, cards,
                         onRestore = { vm.restorePurchase(it) },
                         onDeleteForever = { vm.deleteForever(it) },
@@ -737,7 +742,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }
         }
     }
-    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false } }, activeSum)
+    // Switching tabs closes the trash and archive pages, so a page opened on one tab never reappears on another.
+    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false }, activeSum)
     }
 
     payTarget?.let { s ->

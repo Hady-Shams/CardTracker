@@ -298,7 +298,8 @@ fun ExpensesPage(
                         Text("Budget", fontWeight = FontWeight.Bold)
                         Text("${amtShort(spentNow)} / ${amtShort(budget)}", style = MaterialTheme.typography.bodySmall)
                     }
-                    LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = col, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                    // Hidden in privacy mode: a filled bar gives away the share of the budget that dots are meant to hide.
+                    if (!UiState.hideAmounts) LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = col, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
                     Text(
                         if (ratio >= 1f) "Over budget by ${amt(spentNow - budget)}" else pctText((ratio * 100).toInt()) + " used, " + amt(budget - spentNow) + " left",
                         color = col, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold
