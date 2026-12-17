@@ -260,11 +260,11 @@ fun TransferDialog(
                 if (amt != null && amt > 0 && to.isNotBlank()) {
                     val sb = StringBuilder("What happens:\n")
                     if (fromCredit) {
-                        sb.append("- Owed on ${refLabel(from, credits, debits)} goes up by ${money(amt + fee)}\n")
-                        sb.append("- ${refLabel(to, credits, debits)} gets +${money(amt)}\n")
-                        if (fee > 0) sb.append("- Fee ${money(fee)} is an expense in Fees\n")
+                        sb.append("- Owed on ${refLabel(from, credits, debits)} goes up by ${amt(amt + fee)}\n")
+                        sb.append("- ${refLabel(to, credits, debits)} gets +${amt(amt)}\n")
+                        if (fee > 0) sb.append("- Fee ${amt(fee)} is an expense in Fees\n")
                     } else {
-                        sb.append("- ${refLabel(from, credits, debits)} -${money(amt)}\n- ${refLabel(to, credits, debits)} +${money(amt)}\n")
+                        sb.append("- ${refLabel(from, credits, debits)} -${amt(amt)}\n- ${refLabel(to, credits, debits)} +${amt(amt)}\n")
                     }
                     sb.append("- Not counted as spending")
                     Text(sb.toString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

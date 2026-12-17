@@ -382,7 +382,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         3 -> emptyList()   // investment accounts archive themselves, there is no row list here
         0 -> purchases.filter { it.archived }.map { p ->
             val c = cards.firstOrNull { it.id == p.cardId }
-            TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, money(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true,
+            TxLine(p.purchaseDate, p.description.ifBlank { "No merchant" }, amt(p.amount - p.refunded), -(p.amount - p.refunded), if (p.isTransfer) 2 else 0, true,
                 key = "P" + p.id, rank = p.rank, tie = p.manualOrder * 1e-3 + p.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
                 onArchive = { vm.savePurchases(listOf(p.copy(archived = false))) }, onTrash = { vm.trashPurchase(p) }) {
                 if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) } else c?.let { purchaseTarget = it to p }
@@ -392,13 +392,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             val ls = mutableListOf<TxLine>()
             expenses.filter { it.archived && it.type == "DEBIT" }.forEach { e ->
                 val c = debitCards.firstOrNull { it.id == e.debitCardId }
-                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, true,
+                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, true,
                     key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
                     onArchive = { vm.saveExpense(e.copy(archived = false)) }, onTrash = { vm.trashExpense(e) }) { expenseTarget = e to e.type })
             }
             deposits.filter { it.archived }.forEach { d ->
                 val c = debitCards.firstOrNull { it.id == d.cardId }
-                ls.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + money(d.amount), d.amount, 1, true,
+                ls.add(TxLine(d.date, d.label.ifBlank { "Deposit" }, "+" + amt(d.amount), d.amount, 1, true,
                     key = "D" + d.id, rank = d.rank, tie = d.id * 1e-7, chip = c?.name ?: "", chipColor = c?.color ?: 0,
                     onArchive = { vm.saveDeposit(d.copy(archived = false)) }, onTrash = { vm.deleteDeposit(d) }) { c?.let { depositTarget = it to d } })
             }
@@ -406,7 +406,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 val out = t.fromRef.startsWith("D:")
                 val dc = debitCards.firstOrNull { "D:" + it.id == (if (out) t.fromRef else t.toRef) }
                 ls.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, cards, debitCards),
-                    (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, true,
+                    (if (out) "-" else "+") + amt(t.amount), if (out) -t.amount else t.amount, 2, true,
                     key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7, chip = dc?.name ?: "", chipColor = dc?.color ?: 0,
                     onArchive = { vm.setTransferArchived(t, false) }, onTrash = { vm.deleteTransfer(t) }) { transferTarget = Triple(t, null, 0) })
             }
@@ -415,14 +415,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         else -> {
             val ls = mutableListOf<TxLine>()
             expenses.filter { it.archived && it.type != "DEBIT" }.forEach { e ->
-                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + money(e.amount), -e.amount, 0, true,
+                ls.add(TxLine(e.date, e.merchant.ifBlank { "No merchant" }, "-" + amt(e.amount), -e.amount, 0, true,
                     key = "E" + e.id, rank = e.rank, tie = e.id * 1e-7,
                     onArchive = { vm.saveExpense(e.copy(archived = false)) }, onTrash = { vm.trashExpense(e) }) { expenseTarget = e to e.type })
             }
             transfers.filter { it.archived && (it.fromRef == "CASH" || it.toRef == "CASH") }.forEach { t ->
                 val out = t.fromRef == "CASH"
                 ls.add(TxLine(t.date, (if (out) "To " else "From ") + refLabel(if (out) t.toRef else t.fromRef, cards, debitCards),
-                    (if (out) "-" else "+") + money(t.amount), if (out) -t.amount else t.amount, 2, true,
+                    (if (out) "-" else "+") + amt(t.amount), if (out) -t.amount else t.amount, 2, true,
                     key = "T" + t.id, rank = t.rank, tie = t.id * 1e-7,
                     onArchive = { vm.setTransferArchived(t, false) }, onTrash = { vm.deleteTransfer(t) }) { transferTarget = Triple(t, null, 0) })
             }
@@ -570,10 +570,34 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             if (tab == 0) "Trash" else when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
                             segTrash, segExpenses, cards,
                             onRestore = { vm.restorePurchase(it) },
-                            onDeleteForever = { vm.deleteForever(it) },
+                            onDeleteForever = { p ->
+                                vm.deleteForever(p)
+                                scope.launch {
+                                    val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                        snackbar.showSnackbar("Deleted permanently", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                    }
+                                    if (r == SnackbarResult.ActionPerformed) vm.undoLastDelete()
+                                }
+                            },
                             onRestoreExpense = { vm.restoreExpense(it) },
-                            onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
-                            onEmpty = { ps, es -> vm.emptyTrashScoped(ps, es) },
+                            onDeleteExpenseForever = { e ->
+                                vm.deleteExpenseForever(e)
+                                scope.launch {
+                                    val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                        snackbar.showSnackbar("Deleted permanently", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                    }
+                                    if (r == SnackbarResult.ActionPerformed) vm.undoLastDelete()
+                                }
+                            },
+                            onEmpty = { ps, es ->
+                                vm.emptyTrashScoped(ps, es)
+                                scope.launch {
+                                    val r = kotlinx.coroutines.withTimeoutOrNull(5000L) {
+                                        snackbar.showSnackbar("Trash emptied", actionLabel = "Undo", duration = androidx.compose.material3.SnackbarDuration.Indefinite)
+                                    }
+                                    if (r == SnackbarResult.ActionPerformed) vm.undoLastDelete()
+                                }
+                            },
                             onBack = { showTrash = false },
                             typeColors = typeColors,
                             onTypeColorsChanged = { typeColors = Prefs.typeColors(ctx) },
@@ -708,7 +732,15 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     )
                 }
             }
-            item(key = "switch") { CardsSwitch(cardsMode) { cardsMode = it } }
+            // Switching segment closes the pages that belong to the previous one, so the
+            // Credit archive cannot reappear over the Invest segment.
+            item(key = "switch") {
+                CardsSwitch(cardsMode) {
+                    cardsMode = it
+                    showArchive = false; showCal = false; showTrash = false
+                    showInvestArchive = false; showInvestTrash = false
+                }
+            }
             if (cardsMode == 1) item(key = "debitpage") {
                 DebitPage(
                     cards = debitCards, deposits = deposits, expenses = expenses, transfers = transfers, creditCards = cards,
@@ -870,7 +902,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         value = amountText,
                         onValueChange = { amountText = it; badAmount = false },
                         label = { Text("Amount paid (EGP)") },
-                        supportingText = { Text(if (badAmount) "Enter a valid amount" else "Owed now: ${money(s.dueAmount)}. Paying more keeps the extra as credit on this card.") },
+                        supportingText = { Text(if (badAmount) "Enter a valid amount" else "Owed now: ${amt(s.dueAmount)}. Paying more keeps the extra as credit on this card.") },
                         isError = badAmount,
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -975,7 +1007,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(c.recurring.name, fontWeight = FontWeight.SemiBold)
-                                Text("${c.occurrence} \u2192 ${c.newDate}  \u2022  ${money(e.amount)}",
+                                Text("${c.occurrence} \u2192 ${c.newDate}  \u2022  ${amt(e.amount)}",
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(onClick = {
@@ -1202,7 +1234,7 @@ fun CreditTransactionsCard(
                         DropdownMenuItem(text = { Text("Group header color") }, onClick = { txMenu = false; onHeaderColor() })
                         DropdownMenuItem(text = { Text("Debt by month") }, onClick = { txMenu = false; showMonths = !showMonths })
                         if (s.owedOverridden) {
-                            DropdownMenuItem(text = { Text("Reset owed to default (${money(s.owedDefault)})") }, onClick = { txMenu = false; onResetOwed() })
+                            DropdownMenuItem(text = { Text("Reset owed to default (${amt(s.owedDefault)})") }, onClick = { txMenu = false; onResetOwed() })
                         }
                     }
                     }
@@ -1346,14 +1378,14 @@ fun CreditTransactionsCard(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${r.date}" + if (r.paid) " (paid)" else if (late) " (overdue)" else "", color = col)
-                        Text(money(r.amount), color = col, fontWeight = FontWeight.SemiBold)
+                        Text(amt(r.amount), color = col, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (rows.any { !it.paid }) {
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Total owed", fontWeight = FontWeight.SemiBold)
-                        Text(money(rows.filter { !it.paid }.sumOf { it.amount }), fontWeight = FontWeight.SemiBold)
+                        Text(amt(rows.filter { !it.paid }.sumOf { it.amount }), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -1398,8 +1430,8 @@ fun PurchaseRow(
                                 if (p.settlementDate != null) append(" \u2022 settles ${p.settlementDate}")
                                 if (p.months > 1) append(" \u2022 installment ${e.k + 1}/${p.months}")
                                 append(if (e.paid) " \u2022 PAID" else " \u2022 unpaid")
-                                if (p.months > 1) append(" \u2022 total ${money(p.amount - p.refunded)}")
-                                if (p.refunded > 0) append(" \u2022 refunded ${money(p.refunded)}")
+                                if (p.months > 1) append(" \u2022 total ${amt(p.amount - p.refunded)}")
+                                if (p.refunded > 0) append(" \u2022 refunded ${amt(p.refunded)}")
                                 if (!p.category.isNullOrBlank()) append(" \u2022 ${p.category}")
                                 if (p.smsKey != null) append(" \u2022 SMS")
                                 if (p.photo != null) append(" \u2022 \uD83D\uDCF7")
@@ -1560,7 +1592,7 @@ fun CardDialog(
                 Field("Credit limit", limit, KeyboardType.Decimal) { limit = it }
                 if (summary != null) {
                     Field("Owed now", owedText, KeyboardType.Decimal) { owedText = it }
-                    if (summary.owedOverridden) TextButton(onClick = { owedText = numText(summary.owedDefault) }) { Text("Reset to default (${money(summary.owedDefault)})") }
+                    if (summary.owedOverridden) TextButton(onClick = { owedText = numText(summary.owedDefault) }) { Text("Reset to default (${amt(summary.owedDefault)})") }
                 }
                 DateField("Change only the next due date", nextDue, true) { nextDue = it }
                 Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

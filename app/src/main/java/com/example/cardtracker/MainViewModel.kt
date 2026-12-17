@@ -355,6 +355,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun flagExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(flagged = !e.flagged)) }
     fun restoreExpense(e: Expense) = viewModelScope.launch { db.expenseDao().update(e.copy(deletedAt = null)) }
     fun deleteExpenseForever(e: Expense) = viewModelScope.launch {
+        lastDeletedPurchases = emptyList(); lastDeletedExpenses = listOf(e)
         rememberDeleted(TxFacts(e.amount, e.date, e.merchant, e.debitCardId?.let { id -> "D:$id" }, e.type, 'S'), e.smsKey)
         db.expenseDao().delete(e)
     }
@@ -390,9 +391,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.purchaseDao().update(p.copy(deletedAt = null))
     }
 
+    /** Rows removed by the last destructive delete, so Undo can put them back with their own ids. */
+    private var lastDeletedPurchases: List<Purchase> = emptyList()
+    private var lastDeletedExpenses: List<Expense> = emptyList()
+
     fun deleteForever(p: Purchase) = viewModelScope.launch {
+        lastDeletedPurchases = listOf(p); lastDeletedExpenses = emptyList()
         rememberDeleted(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S'), p.smsKey)
         db.purchaseDao().delete(p)
+    }
+
+    /** Puts the last deleted rows back exactly as they were, ids included, and forgets their import guards. */
+    fun undoLastDelete() = viewModelScope.launch {
+        val ps = lastDeletedPurchases
+        val es = lastDeletedExpenses
+        lastDeletedPurchases = emptyList(); lastDeletedExpenses = emptyList()
+        ps.forEach { p ->
+            db.purchaseDao().insert(p)
+            db.deletedSmsDao().remove(Dedupe.contentSig(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S')))
+            p.smsKey?.let { db.deletedSmsDao().remove(it) }
+        }
+        es.forEach { e ->
+            db.expenseDao().insert(e)
+            db.deletedSmsDao().remove(Dedupe.contentSig(TxFacts(e.amount, e.date, e.merchant, e.debitCardId?.let { id -> "D:$id" }, e.type, 'S')))
+            e.smsKey?.let { db.deletedSmsDao().remove(it) }
+        }
     }
 
     fun emptyTrash() = viewModelScope.launch {
@@ -413,6 +436,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Empties only the rows the caller is showing: one segment's trash, or all three from Home. */
     fun emptyTrashScoped(purchases: List<Purchase>, expenses: List<Expense>) = viewModelScope.launch {
+        lastDeletedPurchases = purchases; lastDeletedExpenses = expenses
         purchases.forEach { p ->
             rememberDeleted(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S'), p.smsKey)
             db.purchaseDao().delete(p)

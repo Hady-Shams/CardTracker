@@ -347,7 +347,7 @@ fun MonthGrouped(lines: List<TxLine>, sortNewest: Boolean = true, onRank: ((TxLi
         val ls = dragOrder[k]?.let { orderBy(base, it) } ?: base
         val open = toggled[k] ?: (k == firstKey)
         val net = ls.sumOf { it.amountNum }
-        GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + money(net), accent = accent,
+        GroupHeader(open, monthTitle(k) + if (open) "" else "  (${ls.size})", (if (net > 0) "+" else "") + amt(net), accent = accent,
             swipeArchive = if (onGroupArchived != null && ls.isNotEmpty()) ({ val g = ls; ls.forEach { it.onArchive?.invoke() }; onGroupArchived.invoke(g) }) else null) { toggled[k] = !open }
         if (open) ls.forEach { l ->
             key(l.key) {
@@ -430,12 +430,26 @@ private fun ArchiveCardRow(l: TxLine, startInset: androidx.compose.ui.unit.Dp, e
  */
 @Composable
 fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val search = q.trim().lowercase()
+    val shown = if (search.isEmpty()) lines else lines.filter {
+        it.name.lowercase().contains(search) || it.chip.lowercase().contains(search) ||
+            it.date.contains(search) || it.amountText.lowercase().contains(search) || money(it.amountNum).contains(search)
+    }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArchiveHeader(title, onBack)
+        OutlinedTextField(
+            value = q, onValueChange = { q = it },
+            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
+            placeholder = { Text("Search " + title.lowercase()) },
+            trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
+        )
         if (lines.isEmpty()) {
             Text("Nothing archived yet. Swipe left on a transaction and tap Archive.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (shown.isEmpty()) {
+            Text("Nothing here matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            val sorted = lines.sortedByDescending { it.eff() }
+            val sorted = shown.sortedByDescending { it.eff() }
             val years = sorted.groupBy { it.date.take(4) }
             val yKeys = years.keys.sortedDescending()
             val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }

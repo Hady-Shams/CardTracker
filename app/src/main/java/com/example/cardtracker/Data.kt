@@ -143,6 +143,7 @@ interface DeletedSmsDao {
     @Query("SELECT COUNT(*) FROM deleted_sms_keys WHERE smsKey = :key") suspend fun has(key: String): Int
     @Query("SELECT smsKey FROM deleted_sms_keys") suspend fun all(): List<String>
     @Query("DELETE FROM deleted_sms_keys") suspend fun clear()
+    @Query("DELETE FROM deleted_sms_keys WHERE smsKey = :key") suspend fun remove(key: String)
 }
 
 // ---------- Database ----------

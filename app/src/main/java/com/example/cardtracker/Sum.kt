@@ -74,7 +74,7 @@ fun SumBar(sum: SumState, modifier: Modifier = Modifier) {
     ) {
         Text("${sum.count} selected", style = MaterialTheme.typography.labelMedium)
         Spacer(Modifier.weight(1f))
-        Text(money(sum.total), fontWeight = FontWeight.Bold)
+        Text(amt(sum.total), fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(12.dp))
         Text(
             "\u2715", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
