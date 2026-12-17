@@ -280,8 +280,20 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             expenseTarget = null to "CASH"
         }
     }
-    androidx.activity.compose.BackHandler(enabled = tab != 0) { if (showCal) showCal = false else tab = 0 }
+    // Back closes the page he opened (trash, archive, calendar) before it leaves the tab he is on.
+    androidx.activity.compose.BackHandler(enabled = tab != 0 || showTrash || showMarked) {
+        when {
+            showTrash -> showTrash = false
+            showArchive -> showArchive = false
+            showInvestArchive -> showInvestArchive = false
+            showInvestTrash -> showInvestTrash = false
+            showCal -> showCal = false
+            showMarked -> showMarked = false
+            else -> tab = 0
+        }
+    }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
+    var markColors by remember { mutableStateOf(Prefs.markColors(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let { vm.exportTo(it) }
@@ -448,7 +460,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 DropdownMenuItem(text = { Text("Trash" + if (investTrash.isNotEmpty()) " (${investTrash.size})" else "") }, onClick = { topMenu = false; showInvestArchive = false; showInvestTrash = true })
                             } else {
                                 DropdownMenuItem(text = { Text("Archive ($archiveCount)") }, onClick = { topMenu = false; showArchive = true })
-                                DropdownMenuItem(text = { Text("Trash" + if (trash.size + expenseTrash.size > 0) " (${trash.size + expenseTrash.size})" else "") }, onClick = { topMenu = false; showTrash = true })
+                                val segCount = when (cardsMode) {
+                                    0 -> trash.size
+                                    1 -> expenseTrash.count { it.type == "DEBIT" }
+                                    2 -> expenseTrash.count { it.type != "DEBIT" }
+                                    else -> 0
+                                }
+                                DropdownMenuItem(text = { Text("Trash" + if (segCount > 0) " ($segCount)" else "") }, onClick = { topMenu = false; showTrash = true })
                             }
                         }
                     }
@@ -505,6 +523,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onOpenCredit = { tab = 1 },
                         trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size + flaggedExpenses.size,
                         onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true },
+                        markColors = markColors,
                         onTrashPurchase = { p ->
                             vm.trashPurchase(p)
                             scope.launch {
@@ -1050,12 +1069,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     if (showMarked) {
         MarkedPage(
             marked = flaggedList, cards = cards,
-            onOpen = { c, pp -> showMarked = false; purchaseTarget = c to pp },
+            // The item opens on top of this page, so closing it lands back here with the list where it was.
+            onOpen = { c, pp -> purchaseTarget = c to pp },
             onUnmark = { vm.savePurchases(listOf(it.copy(flagged = false))) },
             onDismiss = { showMarked = false },
             markedExpenses = flaggedExpenses,
-            onOpenExpense = { showMarked = false; expenseTarget = it to it.type },
-            onUnmarkExpense = { vm.flagExpense(it) }
+            onOpenExpense = { expenseTarget = it to it.type },
+            onUnmarkExpense = { vm.flagExpense(it) },
+            onColorsChanged = { markColors = Prefs.markColors(ctx) }
         )
     }
 }

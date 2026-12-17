@@ -20,6 +20,9 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 
+/** The mark colour every marked item starts with. */
+val MARK_RED = 0xFFE53935.toInt()
+
 /** Small settings kept on the phone. */
 object Prefs {
     private fun p(c: Context) = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -28,6 +31,13 @@ object Prefs {
     fun backupPhotos(c: Context): Boolean = p(c).getBoolean("backupPhotos", true)
     fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
     /** The monthly budget the Plan tab writes. Stored as a float, but older installs may hold a string. */
+    /** Colour of a marked item's dot, keyed "P<id>" for a purchase and "E<id>" for an expense. Red until he picks another. */
+    fun markColor(c: Context, key: String): Int = p(c).getInt("mark:" + key, MARK_RED)
+    fun setMarkColor(c: Context, key: String, color: Int) = p(c).edit().putInt("mark:" + key, color).apply()
+    fun markColors(c: Context): Map<String, Int> = p(c).all.entries
+        .filter { it.key.startsWith("mark:") }
+        .mapNotNull { e -> (e.value as? Int)?.let { e.key.removePrefix("mark:") to it } }
+        .toMap()
     fun budget(c: Context): Double = when (val v = p(c).all["budget"]) {
         is Float -> v.toDouble()
         is Int -> v.toDouble()

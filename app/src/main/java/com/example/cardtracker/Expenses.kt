@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +62,12 @@ import java.time.YearMonth
 
 val CAT_COLORS = listOf(Color(0xFFF26B3A), Color(0xFF5B6CFF), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFFB39DDB), Color(0xFFE91E63), Color(0xFF26A69A), Color(0xFF8D6E63))
 val FLAG_RED = Color(0xFFE53935)
+
+/** Eight mark colours that stay legible as a 10dp dot on the dark theme. */
+val MARK_PALETTE = listOf(
+    0xFFE53935.toInt(), 0xFFF26B3A.toInt(), 0xFFF7B731.toInt(), 0xFF4CC9A0.toInt(),
+    0xFF2BC4C4.toInt(), 0xFF5B6CFF.toInt(), 0xFFA06CFF.toInt(), 0xFFFF6FA8.toInt()
+)
 val C_CREDIT = Color(0xFF5B6CFF)
 val C_DEBIT = Color(0xFFF7B731)
 val C_CASH = Color(0xFF4CC9A0)
@@ -118,6 +125,7 @@ fun ExpensesPage(
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null,
     onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
     onExportCsv: (YearMonth) -> Unit = {},
+    markColors: Map<String, Int> = emptyMap(),
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var showUpcoming by remember { mutableStateOf(false) }
@@ -429,6 +437,7 @@ fun ExpensesPage(
                         }) {
                             SwipeTxRow(
                                 flagged = flagged,
+                                flagColor = Color(markColors[txKey(tx)] ?: MARK_RED),
                                 onClick = {
                                     if (tx.expense != null) onEditExpense(tx.expense)
                                     else tx.purchase?.let { p -> cards.firstOrNull { it.id == p.cardId }?.let { c -> onEditPurchase(c, p) } }
@@ -610,8 +619,21 @@ fun MarkedPage(
     onDismiss: () -> Unit,
     markedExpenses: List<Expense> = emptyList(),
     onOpenExpense: (Expense) -> Unit = {},
-    onUnmarkExpense: (Expense) -> Unit = {}
+    onUnmarkExpense: (Expense) -> Unit = {},
+    onColorsChanged: () -> Unit = {}
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var colors by remember { mutableStateOf(Prefs.markColors(ctx)) }
+    var paletteFor by remember { mutableStateOf<String?>(null) }
+    var onlyColor by remember { mutableStateOf<Int?>(null) }
+    fun colorOf(k: String): Color = Color(colors[k] ?: MARK_RED)
+    val allKeys = markedExpenses.map { "E" + it.id } + marked.map { "P" + it.id }
+    val inUse = allKeys.map { colors[it] ?: MARK_RED }.distinct().sorted()
+    val shownExpenses = markedExpenses.filter { onlyColor == null || (colors["E" + it.id] ?: MARK_RED) == onlyColor }
+        .sortedByDescending { it.date }
+    val shownPurchases = marked.filter { onlyColor == null || (colors["P" + it.id] ?: MARK_RED) == onlyColor }
+        .sortedByDescending { it.purchaseDate }
+    val shownTotal = shownExpenses.sumOf { it.amount } + shownPurchases.sumOf { it.amount - it.refunded }
     val count = marked.size + markedExpenses.size
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
@@ -625,50 +647,145 @@ fun MarkedPage(
                 ArchiveHeader("Marked" + if (count > 0) " ($count)" else "", onDismiss)
                 if (count == 0) {
                     Text("Nothing marked. Swipe a row to the right on Home to mark it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                markedExpenses.sortedByDescending { it.date }.forEach { e ->
-                    androidx.compose.runtime.key("me" + e.id) {
-                        MarkedRow(
-                            title = e.merchant.ifBlank { "No merchant" },
-                            sub = amt(e.amount) + " \u2022 " + e.date + " \u2022 " + e.type.lowercase().replaceFirstChar { it.uppercase() } + " expense",
-                            onOpen = { onOpenExpense(e) },
-                            onUnmark = { onUnmarkExpense(e) }
-                        )
+                } else {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (onlyColor == null) "All marked" else "One colour", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(amt(shownTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    }
+                    // One chip per colour in use; tapping the active chip clears the filter.
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        inUse.forEach { c ->
+                            val on = onlyColor == c
+                            Row(
+                                Modifier.clip(RoundedCornerShape(20.dp))
+                                    .background(if (on) Color(c).copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                                    .clickable { onlyColor = if (on) null else c }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(Modifier.size(10.dp).background(Color(c), RoundedCornerShape(5.dp)))
+                                Text("  " + allKeys.count { (colors[it] ?: MARK_RED) == c }, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
-                marked.sortedByDescending { it.purchaseDate }.forEach { p ->
+                shownExpenses.forEach { e ->
+                    androidx.compose.runtime.key("me" + e.id) {
+                        SwipeToUnmark(onUnmark = { onUnmarkExpense(e) }) {
+                            MarkedRow(
+                                color = colorOf("E" + e.id),
+                                title = e.merchant.ifBlank { "No merchant" },
+                                sub = amt(e.amount) + " \u2022 " + e.date + " \u2022 " + e.type.lowercase().replaceFirstChar { it.uppercase() } + " expense",
+                                onOpen = { onOpenExpense(e) },
+                                onUnmark = { onUnmarkExpense(e) },
+                                onDot = { paletteFor = "E" + e.id }
+                            )
+                        }
+                    }
+                }
+                shownPurchases.forEach { p ->
                     androidx.compose.runtime.key("mp" + p.id) {
                         val card = cards.firstOrNull { it.id == p.cardId }
-                        MarkedRow(
-                            title = p.description.ifBlank { "No merchant" },
-                            sub = amt(p.amount - p.refunded) + " \u2022 " + p.purchaseDate + " \u2022 " + (card?.label ?: ""),
-                            onOpen = { if (card != null) onOpen(card, p) },
-                            onUnmark = { onUnmark(p) }
-                        )
+                        SwipeToUnmark(onUnmark = { onUnmark(p) }) {
+                            MarkedRow(
+                                color = colorOf("P" + p.id),
+                                title = p.description.ifBlank { "No merchant" },
+                                sub = amt(p.amount - p.refunded) + " \u2022 " + p.purchaseDate + " \u2022 " + (card?.label ?: ""),
+                                onOpen = { if (card != null) onOpen(card, p) },
+                                onUnmark = { onUnmark(p) },
+                                onDot = { paletteFor = "P" + p.id }
+                            )
+                        }
                     }
                 }
                 androidx.compose.foundation.layout.Spacer(Modifier.height(80.dp))
             }
         }
     }
+    paletteFor?.let { k ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { paletteFor = null },
+            title = { Text("Mark colour") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MARK_PALETTE.chunked(4).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { c ->
+                                val cur = (colors[k] ?: MARK_RED) == c
+                                Box(
+                                    Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(if (cur) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                                        .clickable {
+                                            Prefs.setMarkColor(ctx, k, c)
+                                            colors = Prefs.markColors(ctx)
+                                            paletteFor = null
+                                            onColorsChanged()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(Modifier.size(if (cur) 32.dp else 38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(c)))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { paletteFor = null }) { Text("Close") } }
+        )
+    }
 }
 
-/** One marked row, shaped like a trash row: the item, its detail line, and the action that takes it off the list. */
+/** One marked row: the item, its detail line, and the two ways off the list. */
 @Composable
-private fun MarkedRow(title: String, sub: String, onOpen: () -> Unit, onUnmark: () -> Unit) {
+private fun MarkedRow(color: Color, title: String, sub: String, onOpen: () -> Unit, onUnmark: () -> Unit, onDot: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
             .clickable { onOpen() }.padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).background(FLAG_RED, RoundedCornerShape(5.dp)))
-            Text("  " + title, fontWeight = FontWeight.SemiBold)
+            Box(Modifier.size(20.dp).clickable { onDot() }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(10.dp).background(color, RoundedCornerShape(5.dp)))
+            }
+            Text(title, fontWeight = FontWeight.SemiBold)
         }
         Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onOpen) { Text("Open") }
-            TextButton(onClick = onUnmark) { Text("Unmark", color = FLAG_RED) }
+            TextButton(onClick = onUnmark) { Text("Unmark", color = color) }
         }
+    }
+}
+
+/** Swipe a marked row to the left to take the mark off, the way Home swipes to put one on. */
+@Composable
+private fun SwipeToUnmark(onUnmark: () -> Unit, content: @Composable () -> Unit) {
+    var off by remember { mutableStateOf(0f) }
+    var w by remember { mutableStateOf(1) }
+    val shape = RoundedCornerShape(16.dp)
+    Box(Modifier.fillMaxWidth().clip(shape).onSizeChanged { w = it.width.coerceAtLeast(1) }) {
+        if (off != 0f) {
+            Row(
+                Modifier.matchParentSize().background(MaterialTheme.colorScheme.errorContainer).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically
+            ) {
+                val ready = kotlin.math.abs(off) > w * 0.55f
+                Text("Unmark" + if (ready) "  - release" else "  - keep dragging", color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth()
+                .offset { androidx.compose.ui.unit.IntOffset(off.toInt(), 0) }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { if (off < -w * 0.55f) onUnmark(); off = 0f },
+                        onDragCancel = { off = 0f },
+                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, 0f) }
+                    )
+                }
+        ) { content() }
     }
 }
 
@@ -705,7 +822,7 @@ fun MonthPickerDialog(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss
 
 /** A transaction row: drag right to mark, drag left to move to Trash (same as the Credit page). */
 @Composable
-fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFlag: () -> Unit, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFlag: () -> Unit, flagColor: Color = FLAG_RED, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
     val shape = RoundedCornerShape(16.dp)
@@ -736,13 +853,13 @@ fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFla
                         onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
                     )
                 }
-                .background(if (flagged) FLAG_RED.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .background(if (flagged) flagColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)
                 .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
                 .clickable { onClick() }.padding(vertical = 10.dp, horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (flagged) {
-                Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
+                Box(Modifier.fillMaxHeight().width(5.dp).background(flagColor, RoundedCornerShape(3.dp)))
                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
             }
             content()
