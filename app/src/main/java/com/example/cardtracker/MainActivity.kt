@@ -734,7 +734,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }
             // Switching segment closes the pages that belong to the previous one, so the
             // Credit archive cannot reappear over the Invest segment.
-            item(key = "switch") {
+            // The Invest archive and trash are full pages too, so the segment row is hidden there
+            // the same way it is hidden on the Credit, Debit and Cash archive pages.
+            if (!(cardsMode == 3 && (showInvestArchive || showInvestTrash))) item(key = "switch") {
                 CardsSwitch(cardsMode) {
                     cardsMode = it
                     showArchive = false; showCal = false; showTrash = false

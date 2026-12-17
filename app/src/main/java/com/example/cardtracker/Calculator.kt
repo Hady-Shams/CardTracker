@@ -157,9 +157,8 @@ object Calculator {
             val items = list.sortedWith(compareBy({ pEff(it.p) }, { it.p.id }, { it.k }))
             val total = items.sumOf { it.amount }
             val left = items.filter { !it.paid }.sumOf { it.amount }
-            val f = { x: Double -> String.format(java.util.Locale.US, "%,.2f", x) }
-            val status = if (items.all { it.paid }) " - paid" else if (items.any { it.paid }) " - remaining ${f(left)}" else ""
-            Group(d.toString(), "Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", ${f(total)}$status", items, items.all { it.paid })
+            val status = if (items.all { it.paid }) " - paid" else if (items.any { it.paid }) " - remaining ${amt(left)}" else ""
+            Group(d.toString(), "Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", ${amt(total)}$status", items, items.all { it.paid })
         }
     }
 }
