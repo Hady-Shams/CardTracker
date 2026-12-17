@@ -183,7 +183,7 @@ fun TrashPage(
                 val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
                 TrashCard(
                     title = p.description.ifBlank { "No description" },
-                    sub = "${money(p.amount)} \u2022 ${p.purchaseDate} \u2022 $cardName",
+                    sub = "${amt(p.amount)} \u2022 ${p.purchaseDate} \u2022 $cardName",
                     onRestore = { onRestore(p) },
                     onDelete = { onDeleteForever(p) }
                 )
@@ -193,7 +193,7 @@ fun TrashPage(
             androidx.compose.runtime.key("e" + e.id) {
                 TrashCard(
                     title = e.merchant.ifBlank { "No merchant" },
-                    sub = "${money(e.amount)} \u2022 ${e.date} \u2022 ${e.type.lowercase().replaceFirstChar { it.uppercase() }} expense",
+                    sub = "${amt(e.amount)} \u2022 ${e.date} \u2022 ${e.type.lowercase().replaceFirstChar { it.uppercase() }} expense",
                     onRestore = { onRestoreExpense(e) },
                     onDelete = { onDeleteExpenseForever(e) }
                 )

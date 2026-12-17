@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,22 +86,54 @@ object SpentBreakdown {
 private fun w(v: Double) = amtShort(v)
 
 @Composable
-fun SafeToSpendCard(r: SafeResult, month: String, onClick: () -> Unit) {
+fun SafeToSpendCard(
+    r: SafeResult,
+    spent: Double,
+    budget: Double,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     val neg = r.safe < 0
-    val c1 = if (neg) Color(0xFFE5484D) else Color(0xFF4CC9A0)
-    val c2 = if (neg) Color(0xFF7A1F22) else Color(0xFF1F7A5E)
+    val ratio = if (budget > 0) (spent / budget).toFloat() else 0f
+    val over = budget > 0 && ratio >= 1f
+    val warn = budget > 0 && ratio >= 0.8f
+    val (c1, c2) = when {
+        over || neg -> Color(0xFFE5484D) to Color(0xFF7A1F22)
+        warn -> Color(0xFFF7B731) to Color(0xFFB8791A)
+        else -> Color(0xFF4CC9A0) to Color(0xFF1F7A5E)
+    }
     val ink = Color.White
-    // A short banner: the label and the figure, nothing else, centred in whatever height it needs.
+    // The bar and its two numbers give away the same share of the budget that the dots hide.
+    val showBar = budget > 0 && r.income > 0 && !UiState.hideAmounts
     Column(
-        Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(28.dp))
-            .clickable { onClick() }.padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.Center
+        modifier.fillMaxWidth()
+            .background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(26.dp))
+            .clickable { onClick() }.padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
     ) {
-        Text("SAFE TO SPEND THIS MONTH", color = ink.copy(alpha = 0.9f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-        if (r.income <= 0) {
-            Text("Add this month's income", color = ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        } else {
-            Text("EGP ${amtShort(r.safe)}", color = ink, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+        // One row, and neither side may wrap: the card's height is fixed to the Upcoming card's.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "SAFE TO SPEND THIS MONTH", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+                color = ink.copy(alpha = 0.9f), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+            if (r.income <= 0) {
+                Text("Add this month's income", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+            } else {
+                Text(amtPlain(r.safe), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+            }
+        }
+        if (showBar) {
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(ink.copy(alpha = 0.28f))) {
+                Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).fillMaxHeight().background(ink))
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(amtPlain(spent) + " spent", style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.85f))
+                Text(amtPlain(budget) + " limit", style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.85f))
+            }
         }
     }
 }

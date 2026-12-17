@@ -473,16 +473,26 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     else if (showTrash) 12
                     else tab
                 ) {
-                    12 -> TrashPage(
-                        if (tab == 0) "Trash" else when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
-                        trash, expenseTrash, cards,
-                        onRestore = { vm.restorePurchase(it) },
-                        onDeleteForever = { vm.deleteForever(it) },
-                        onRestoreExpense = { vm.restoreExpense(it) },
-                        onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
-                        onEmpty = { vm.emptyTrash() },
-                        onBack = { showTrash = false }
-                    )
+                    12 -> {
+                        // Inside the Wallet tab a segment shows only its own type; Home shows all three together.
+                        val segTrash = if (tab == 0 || cardsMode == 0) trash else emptyList()
+                        val segExpenses = when {
+                            tab == 0 -> expenseTrash
+                            cardsMode == 1 -> expenseTrash.filter { it.type == "DEBIT" }
+                            cardsMode == 2 -> expenseTrash.filter { it.type != "DEBIT" }
+                            else -> emptyList()
+                        }
+                        TrashPage(
+                            if (tab == 0) "Trash" else when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
+                            segTrash, segExpenses, cards,
+                            onRestore = { vm.restorePurchase(it) },
+                            onDeleteForever = { vm.deleteForever(it) },
+                            onRestoreExpense = { vm.restoreExpense(it) },
+                            onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
+                            onEmpty = { vm.emptyTrashScoped(segTrash, segExpenses) },
+                            onBack = { showTrash = false }
+                        )
+                    }
                     11 -> ArchivePage(
                         when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; 2 -> "Cash archive"; else -> "Invest" },
                         archiveLines, onBack = { showArchive = false }
@@ -1038,7 +1048,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         )
     }
     if (showMarked) {
-        MarkedDialog(
+        MarkedPage(
             marked = flaggedList, cards = cards,
             onOpen = { c, pp -> showMarked = false; purchaseTarget = c to pp },
             onUnmark = { vm.savePurchases(listOf(it.copy(flagged = false))) },

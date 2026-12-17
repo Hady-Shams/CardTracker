@@ -167,11 +167,16 @@ fun ExpensesPage(
                 }
             }
         }
+        // The two cards are siblings, so the safe card takes its height from the Upcoming card below it.
+        val dens = androidx.compose.ui.platform.LocalDensity.current
+        var upcomingH by remember { mutableStateOf(0.dp) }
         val safeCard: @Composable () -> Unit = {
             SafeToSpendCard(
                 SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
-                java.time.YearMonth.now().month.name.lowercase().replaceFirstChar { it.uppercase() },
-                onClick = { showSafe = true }
+                spent = total,
+                budget = budget,
+                onClick = { showSafe = true },
+                modifier = if (upcomingH > 0.dp) Modifier.height(upcomingH) else Modifier
             )
         }
         safeCard()
@@ -191,7 +196,9 @@ fun ExpensesPage(
         }
         val upToday = java.time.LocalDate.now()
         val upcomingItems = Upcoming.list(cards, allPurchases, recurring, upToday)
-        UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
+        Box(Modifier.onSizeChanged { h -> if (upcomingH == 0.dp) upcomingH = with(dens) { h.height.toDp() } }) {
+            UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
+        }
         if (showUpcoming) {
             // The Previous side starts at the first thing he actually recorded, so no empty months appear.
             val firstRecorded = (allPurchases.map { it.purchaseDate } + expenses.map { it.date })
@@ -595,58 +602,75 @@ fun AppearanceAndCategories(onThemeChanged: (Boolean) -> Unit) {
     HorizontalDivider()
 }
 
+/** Marked items as a full page, shaped like the trash page: one list across Credit, Debit and Cash. */
 @Composable
-fun MarkedDialog(marked: List<Purchase>, cards: List<Card>, onOpen: (Card, Purchase) -> Unit, onUnmark: (Purchase) -> Unit, onDismiss: () -> Unit,
-                 markedExpenses: List<Expense> = emptyList(), onOpenExpense: (Expense) -> Unit = {}, onUnmarkExpense: (Expense) -> Unit = {}) {
-    AlertDialog(
+fun MarkedPage(
+    marked: List<Purchase>, cards: List<Card>,
+    onOpen: (Card, Purchase) -> Unit, onUnmark: (Purchase) -> Unit,
+    onDismiss: () -> Unit,
+    markedExpenses: List<Expense> = emptyList(),
+    onOpenExpense: (Expense) -> Unit = {},
+    onUnmarkExpense: (Expense) -> Unit = {}
+) {
+    val count = marked.size + markedExpenses.size
+    androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        title = { Text("Marked items (${marked.size + markedExpenses.size})") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (marked.isEmpty() && markedExpenses.isEmpty()) Text("Nothing marked. Swipe a row to the right to mark it.")
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ArchiveHeader("Marked" + if (count > 0) " ($count)" else "", onDismiss)
+                if (count == 0) {
+                    Text("Nothing marked. Swipe a row to the right on Home to mark it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 markedExpenses.sortedByDescending { it.date }.forEach { e ->
-                    Row(
-                        Modifier.fillMaxWidth().background(FLAG_RED.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                            .clickable { onOpenExpense(e) }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            Text(e.merchant.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
-                            Text("${e.date} | ${e.type.lowercase().replaceFirstChar { it.uppercase() }}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(money(e.amount), fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { onUnmarkExpense(e) }) { Text("Unmark", style = MaterialTheme.typography.labelSmall) }
-                        }
+                    androidx.compose.runtime.key("me" + e.id) {
+                        MarkedRow(
+                            title = e.merchant.ifBlank { "No merchant" },
+                            sub = amt(e.amount) + " \u2022 " + e.date + " \u2022 " + e.type.lowercase().replaceFirstChar { it.uppercase() } + " expense",
+                            onOpen = { onOpenExpense(e) },
+                            onUnmark = { onUnmarkExpense(e) }
+                        )
                     }
                 }
                 marked.sortedByDescending { it.purchaseDate }.forEach { p ->
-                    val card = cards.firstOrNull { it.id == p.cardId }
-                    Row(
-                        Modifier.fillMaxWidth().background(FLAG_RED.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                            .height(androidx.compose.foundation.layout.IntrinsicSize.Min)
-                            .clickable { if (card != null) onOpen(card, p) }.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.fillMaxHeight().width(5.dp).background(FLAG_RED, RoundedCornerShape(3.dp)))
-                        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                            Text(p.description.ifBlank { "No merchant" }, fontWeight = FontWeight.SemiBold)
-                            Text("${p.purchaseDate} | ${card?.name ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(money(p.amount - p.refunded), fontWeight = FontWeight.Bold)
-                            TextButton(onClick = { onUnmark(p) }) { Text("Unmark", style = MaterialTheme.typography.labelSmall) }
-                        }
+                    androidx.compose.runtime.key("mp" + p.id) {
+                        val card = cards.firstOrNull { it.id == p.cardId }
+                        MarkedRow(
+                            title = p.description.ifBlank { "No merchant" },
+                            sub = amt(p.amount - p.refunded) + " \u2022 " + p.purchaseDate + " \u2022 " + (card?.label ?: ""),
+                            onOpen = { if (card != null) onOpen(card, p) },
+                            onUnmark = { onUnmark(p) }
+                        )
                     }
                 }
+                androidx.compose.foundation.layout.Spacer(Modifier.height(80.dp))
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
+        }
+    }
 }
 
+/** One marked row, shaped like a trash row: the item, its detail line, and the action that takes it off the list. */
+@Composable
+private fun MarkedRow(title: String, sub: String, onOpen: () -> Unit, onUnmark: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp))
+            .clickable { onOpen() }.padding(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(FLAG_RED, RoundedCornerShape(5.dp)))
+            Text("  " + title, fontWeight = FontWeight.SemiBold)
+        }
+        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onOpen) { Text("Open") }
+            TextButton(onClick = onUnmark) { Text("Unmark", color = FLAG_RED) }
+        }
+    }
+}
 
 /** Pick a month and a year directly. */
 @Composable

@@ -63,6 +63,10 @@ fun EyeButton(tint: Color = MaterialTheme.colorScheme.onSurface) {
 /** Amount formatting that respects hide-amounts mode. Use in the main totals / list rows. */
 fun amt(v: Double): String = if (UiState.hideAmounts) "\u2022\u2022\u2022" else money(v)
 fun amtShort(v: Double): String = if (UiState.hideAmounts) "\u2022\u2022\u2022" else money(v).substringBefore('.')
+/** Same as [amt] without a currency prefix, and without ".00" when the figure is whole. */
+fun amtPlain(v: Double): String =
+    if (UiState.hideAmounts) "\u2022\u2022\u2022" else money(v).let { if (it.endsWith(".00")) it.dropLast(3) else it }
+
 /** A percentage that respects hide-amounts mode: a percentage gives away the numbers behind it. */
 fun pctText(v: Int): String = if (UiState.hideAmounts) "\u2022\u2022\u2022" else "$v%"
 

@@ -411,6 +411,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         db.purchaseDao().emptyTrash(); db.expenseDao().emptyTrash()
     }
 
+    /** Empties only the rows the caller is showing: one segment's trash, or all three from Home. */
+    fun emptyTrashScoped(purchases: List<Purchase>, expenses: List<Expense>) = viewModelScope.launch {
+        purchases.forEach { p ->
+            rememberDeleted(TxFacts(p.amount, p.purchaseDate, p.description, "C:" + p.cardId, "CREDIT", 'S'), p.smsKey)
+            db.purchaseDao().delete(p)
+        }
+        expenses.forEach { e ->
+            rememberDeleted(TxFacts(e.amount, e.date, e.merchant, e.debitCardId?.let { id -> "D:$id" }, e.type, 'S'), e.smsKey)
+            db.expenseDao().delete(e)
+        }
+    }
+
     fun savePurchases(list: List<Purchase>) = viewModelScope.launch { db.purchaseDao().updateAll(list) }
 
     /** Deletes the newest "Card bill" debit->credit transfer of this card, if any (reverses a Mark paid from debit). */
