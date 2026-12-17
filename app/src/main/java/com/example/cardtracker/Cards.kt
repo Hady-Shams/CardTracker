@@ -389,33 +389,75 @@ fun ArchiveHeader(title: String, onBack: () -> Unit) {
     }
 }
 
-/** Full-screen archive of one page: year groups, then month groups, rows dimmed with their card chip. */
+/** One bar of the archive tree: a year at full width, a month inset to the axis its cards sit on. */
+@Composable
+private fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = startInset, end = endInset)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
+            .clickable { onClick() }.padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(if (open) "\u25BE " else "\u25B8 ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.width(8.dp))
+        Text("($count)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** One archived row as a card, on the same axis as its month bar. Swipe left to unarchive or trash it. */
+@Composable
+private fun ArchiveCardRow(l: TxLine, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp) {
+    SwipeActionBox(flagged = false, dim = true, onArchive = l.onArchive, onTrash = l.onTrash, onFlag = null, onClick = l.onClick) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = startInset, end = endInset)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text((if (l.kind == 2) "\u2194 " else "") + l.name, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(l.date + l.subSuffix, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (l.chip.isNotEmpty()) Text(l.chip, style = MaterialTheme.typography.labelSmall, color = Color(l.chipColor), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp))
+            Text(l.amountText, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/**
+ * Full-screen archive of one page. Years are full-width bars, months are bars inset to their own axis,
+ * and the cards sit exactly on the month bar's axis. The newest year starts open, every month closed.
+ */
 @Composable
 fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArchiveHeader(title, onBack)
-        if (lines.isEmpty()) Text("Nothing archived yet. Swipe left on a transaction and tap Archive.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        val sorted = lines.sortedByDescending { it.eff() }
-        val years = sorted.groupBy { it.date.take(4) }
-        val yKeys = years.keys.sortedDescending()
-        val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-        val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-        yKeys.forEach { y ->
-            val yl = years[y]!!
-            val yOpen = yTog[y] ?: (y == yKeys.first())
-            GroupHeader(yOpen, "$y  (${yl.size})", "", sub = true) { yTog[y] = !yOpen }
-            if (yOpen) {
-                val months = yl.groupBy { it.date.take(7) }
-                val mKeys = months.keys.sortedDescending()
-                mKeys.forEach { m ->
-                    val ml = months[m]!!
-                    val mOpen = mTog[m] ?: (m == mKeys.first())
-                    GroupHeader(mOpen, monthTitle(m) + "  (${ml.size})", "", sub = true, indent = 12) { mTog[m] = !mOpen }
-                    if (mOpen) ml.forEach { TxRow(it, dim = true) }
+        if (lines.isEmpty()) {
+            Text("Nothing archived yet. Swipe left on a transaction and tap Archive.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            val sorted = lines.sortedByDescending { it.eff() }
+            val years = sorted.groupBy { it.date.take(4) }
+            val yKeys = years.keys.sortedDescending()
+            val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+            val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+            val monthInset = 10.dp
+            val monthEndInset = 8.dp
+            yKeys.forEach { y ->
+                val yl = years[y]!!
+                val yOpen = yTog[y] ?: (y == yKeys.first())
+                ArchiveBar(yOpen, y, yl.size, 0.dp, 0.dp) { yTog[y] = !yOpen }
+                if (yOpen) {
+                    val months = yl.groupBy { it.date.take(7) }
+                    months.keys.sortedDescending().forEach { m ->
+                        val ml = months[m]!!
+                        val mOpen = mTog[m] ?: false
+                        ArchiveBar(mOpen, monthTitle(m), ml.size, monthInset, monthEndInset) { mTog[m] = !mOpen }
+                        if (mOpen) ml.forEach { l -> ArchiveCardRow(l, monthInset, monthEndInset) }
+                    }
                 }
             }
+            Spacer(Modifier.height(80.dp))
         }
-        Spacer(Modifier.height(80.dp))
     }
 }
 

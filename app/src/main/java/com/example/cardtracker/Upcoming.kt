@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,6 +55,31 @@ object Upcoming {
         }
         val rec = recurring.map { r -> UpcomingItem(nextOccurrence(r, today), r.name, r.amount, true, "r:" + r.id) }
         return (keyed + rec).sortedWith(compareBy({ it.date }, { it.label }))
+    }
+
+    /**
+     * The mirror of [list] for months that already went by: bills already paid and recurring payments
+     * already taken, newest first. Bounded to [monthsBack] months so it stays cheap.
+     */
+    fun pastItems(cards: List<Card>, purchases: List<Purchase>, recurring: List<Recurring>, today: LocalDate, monthsBack: Int = 24): List<UpcomingItem> {
+        val cutoff = YearMonth.from(today).atDay(1)
+        val floor = cutoff.minusMonths(monthsBack.toLong())
+        val bills = cards.flatMap { c ->
+            Calculator.monthly(c, purchases, true)
+                .filter { it.paid && it.date.isBefore(cutoff) && it.date.isAfter(floor) }
+                .map { UpcomingItem(it.date, c.label, it.amount, false, "b:" + c.id + ":" + it.date) }
+        }
+        val rec = recurring.flatMap { r ->
+            val out = mutableListOf<UpcomingItem>()
+            var d = nextOccurrence(r, today)
+            while (true) {
+                d = if (r.yearly) d.minusYears(1) else d.minusMonths(1)
+                if (!d.isAfter(floor)) break
+                if (d.isBefore(cutoff)) out += UpcomingItem(d, r.name, r.amount, true, "r:" + r.id + ":" + d)
+            }
+            out
+        }
+        return (bills + rec).sortedByDescending { it.date }
     }
 
     /**
@@ -101,10 +127,11 @@ fun UpcomingCard(items: List<UpcomingItem>, today: LocalDate, onClick: () -> Uni
 
 /** The full Upcoming page, shown as a full-screen dialog from the Home card. */
 @Composable
-fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Unit) {
+fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, past: List<UpcomingItem> = emptyList(), onClose: () -> Unit) {
     val sum = rememberSum()
     SumBackHandler(sum)
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    var previous by remember { mutableStateOf(false) }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -116,16 +143,26 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
                         Text("Upcoming", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         TextButton(onClick = onClose) { Text("Close") }
                     }
-                    Text("Tap an amount to sum it. Long-press a row to move it inside its month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val month = items.filter { Upcoming.isThisMonth(it, today) }
-                    val later = items.filter { Upcoming.isLater(it, today) }
-                    // This Month can hold overdue rows from an earlier month; its reset belongs to the
-                    // current month only, so an earlier month keeps the order he gave it.
-                    Section("This Month", month, today, sum, ctx, listOf(YearMonth.from(today)))
-                    if (later.isNotEmpty()) {
-                        Text("Later", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        later.groupBy { YearMonth.from(it.date) }.toSortedMap().forEach { (ym, list) ->
-                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx, listOf(ym)) }
+                    UpcomingSwitch(previous) { previous = it }
+                    if (!previous) {
+                        Text("Tap an amount to sum it. Long-press a row to move it inside its month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val month = items.filter { Upcoming.isThisMonth(it, today) }
+                        val later = items.filter { Upcoming.isLater(it, today) }
+                        // This Month can hold overdue rows from an earlier month; its reset belongs to the
+                        // current month only, so an earlier month keeps the order he gave it.
+                        Section("This Month", month, today, sum, ctx, listOf(YearMonth.from(today)))
+                        if (later.isNotEmpty()) {
+                            Text("Later", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            later.groupBy { YearMonth.from(it.date) }.toSortedMap().forEach { (ym, list) ->
+                                androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx, listOf(ym)) }
+                            }
+                        }
+                    } else {
+                        Text("Months that already went by, newest first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val byMonth = past.groupBy { YearMonth.from(it.date) }.toSortedMap(compareByDescending { it })
+                        if (byMonth.isEmpty()) Text("Nothing in the past yet.", style = MaterialTheme.typography.bodySmall)
+                        byMonth.forEach { (ym, list) ->
+                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx, listOf(ym), reorder = false) }
                         }
                     }
                     Text("Credit bills are the unpaid amounts per card and pay date. Recurring payments come from the Plan page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -137,13 +174,30 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, onClose: () -> Uni
     }
 }
 
+/** Upcoming / Previous, the two sides of the page. */
+@Composable
+private fun UpcomingSwitch(previous: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(20.dp)).padding(3.dp)) {
+        listOf("Upcoming", "Previous").forEachIndexed { i, l ->
+            val sel = (i == 1) == previous
+            Box(
+                Modifier.background(if (sel) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(18.dp))
+                    .clickable { onChange(i == 1) }.padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
+                Text(l, style = MaterialTheme.typography.labelMedium, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                    color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
 /**
  * One month group. The rows can be dragged with a long press, but only inside their own month, and
  * each month keeps its own saved order, so a month he arranged under "Later" keeps that arrangement
  * when it becomes "This Month".
  */
 @Composable
-private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState, ctx: android.content.Context, resetMonths: List<YearMonth>) {
+private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, sum: SumState, ctx: android.content.Context, resetMonths: List<YearMonth>, reorder: Boolean = true) {
     var open by remember { mutableStateOf(false) }
     val months = list.map { YearMonth.from(it.date) }.distinct().sorted()
     var orders by remember(months) { mutableStateOf(months.associateWith { Prefs.upcomingOrder(ctx, it.toString()) }) }
@@ -186,7 +240,7 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
             Text((if (open) "\u25BE " else "\u25B8 ") + title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Text(amt(list.sumOf { it.amount }), fontWeight = FontWeight.Bold)
         }
-        if (open && hasOrder) {
+        if (reorder && open && hasOrder) {
             // Thin bar at the right edge, as tall as the header row. Tapping it resets this month.
             Box(
                 Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).width(4.dp)
@@ -201,7 +255,9 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
         shown.forEach { i ->
             val ym = YearMonth.from(i.date)
             androidx.compose.runtime.key(i.key) {
-                ReorderBox(
+                if (!reorder) {
+                    SectionRow(i, today, sum)
+                } else ReorderBox(
                     onStep = { d ->
                         val cur = drag ?: display
                         val idx = cur.indexOfFirst { it.key == i.key }
@@ -235,22 +291,28 @@ private fun Section(title: String, list: List<UpcomingItem>, today: LocalDate, s
                     }
                 ) {
                     Box(Modifier.onSizeChanged { if (it.height > 0) heights[i.key] = it.height.toFloat() }) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(i.label, fontWeight = FontWeight.SemiBold)
-                                Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            SumAmount(amt(i.amount), i.date.toString() + "|" + i.label + "|" + i.recurring, sum, i.amount, MaterialTheme.colorScheme.onSurface)
-                        }
+                        SectionRow(i, today, sum)
                     }
                 }
             }
         }
         // Only after a reset, so nothing sits stranded at the bottom of a month.
-        if (undo != null) {
+        if (reorder && undo != null) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = { doUndo() }) { Text("Undo reset", style = MaterialTheme.typography.labelMedium) }
             }
         }
+    }
+}
+
+/** One row of a month group: label, day, amount. */
+@Composable
+private fun SectionRow(i: UpcomingItem, today: LocalDate, sum: SumState) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(i.label, fontWeight = FontWeight.SemiBold)
+            Text(dayText(i.date, today) + if (i.recurring) " \u2022 recurring" else " \u2022 credit bill", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        SumAmount(amt(i.amount), i.date.toString() + "|" + i.label + "|" + i.recurring, sum, i.amount, MaterialTheme.colorScheme.onSurface)
     }
 }
