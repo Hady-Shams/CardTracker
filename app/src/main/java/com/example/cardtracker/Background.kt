@@ -38,6 +38,13 @@ object Prefs {
         .filter { it.key.startsWith("mark:") }
         .mapNotNull { e -> (e.value as? Int)?.let { e.key.removePrefix("mark:") to it } }
         .toMap()
+    /** Colour per transaction type, keyed CREDIT, DEBIT or CASH. 0 means the built-in colour. */
+    fun typeColor(c: Context, type: String): Int = p(c).getInt("typecolor:" + type, 0)
+    fun setTypeColor(c: Context, type: String, color: Int) = p(c).edit().putInt("typecolor:" + type, color).apply()
+    fun typeColors(c: Context): Map<String, Int> = p(c).all.entries
+        .filter { it.key.startsWith("typecolor:") }
+        .mapNotNull { e -> (e.value as? Int)?.let { e.key.removePrefix("typecolor:") to it } }
+        .toMap()
     fun budget(c: Context): Double = when (val v = p(c).all["budget"]) {
         is Float -> v.toDouble()
         is Int -> v.toDouble()

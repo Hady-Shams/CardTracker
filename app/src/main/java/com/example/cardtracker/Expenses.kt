@@ -130,6 +130,10 @@ fun ExpensesPage(
     onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
     onExportCsv: (YearMonth) -> Unit = {},
     markColors: Map<String, Int> = emptyMap(),
+    typeColors: Map<String, Int> = emptyMap(),
+    onTypeColorsChanged: () -> Unit = {},
+    onOpenArchived: () -> Unit = {},
+    archivedCount: Int = 0,
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var showUpcoming by remember { mutableStateOf(false) }
@@ -211,23 +215,35 @@ fun ExpensesPage(
             trailingIcon = { if (searching) TextButton(onClick = { query = "" }) { Text("Clear") } }
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onOpenMarked, modifier = Modifier.weight(1f)) {
+            val chipPad = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp)
+            OutlinedButton(onClick = onOpenMarked, modifier = Modifier.weight(1f), contentPadding = chipPad) {
                 Box(Modifier.size(10.dp).background(FLAG_RED, RoundedCornerShape(5.dp)))
-                Text("  Marked" + if (markedCount > 0) " ($markedCount)" else "")
+                Text("  Marked" + if (markedCount > 0) " ($markedCount)" else "", maxLines = 1, style = MaterialTheme.typography.labelMedium)
             }
-            OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f)) { Text("Trash" + if (trashCount > 0) " ($trashCount)" else "") }
+            OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f), contentPadding = chipPad) {
+                Text("Trash" + if (trashCount > 0) " ($trashCount)" else "", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+            }
+            OutlinedButton(onClick = onOpenArchived, modifier = Modifier.weight(1f), contentPadding = chipPad) {
+                Text("Archived" + if (archivedCount > 0) " ($archivedCount)" else "", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+            }
         }
         // split tiles (tap to filter the list below)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Triple("Credit", credit, C_CREDIT) to "CREDIT", Triple("Debit", debit, C_DEBIT) to "DEBIT", Triple("Cash", cash, C_CASH) to "CASH").forEach { (t, key) ->
-                val on = filter == key
+            listOf(
+                Triple("Credit", credit, "CREDIT"),
+                Triple("Debit", debit, "DEBIT"),
+                Triple("Cash", cash, "CASH")
+            ).forEach { (name, amount, type) ->
+                val on = filter == type
+                val tile = typeColorOf(typeColors, type)
+                val ink = inkOn(tile)
                 Column(
-                    Modifier.weight(1f).background(t.third.copy(alpha = if (on) 1f else 0.85f), RoundedCornerShape(22.dp))
-                        .clickable { filter = if (on) "ALL" else key }.padding(14.dp)
+                    Modifier.weight(1f).background(tile.copy(alpha = if (on) 1f else 0.85f), RoundedCornerShape(22.dp))
+                        .clickable { filter = if (on) "ALL" else type }.padding(14.dp)
                 ) {
-                    Text(t.first, color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(amtShort(t.second), color = Color(0xFF1B1B1B), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(if (UiState.hideAmounts) "\u2022\u2022\u2022" else "${pct(t.second)}% of total", color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelSmall)
+                    Text(name, color = ink, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(amtShort(amount), color = ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(if (UiState.hideAmounts) "\u2022\u2022\u2022" else "${pct(amount)}% of total", color = ink, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -372,7 +388,7 @@ fun ExpensesPage(
                     }
                     if (open) txs.forEach { tx ->
                         key(txKey(tx)) {
-                        val tcol = when (tx.type) { "CREDIT" -> C_CREDIT; "DEBIT" -> C_DEBIT; else -> C_CASH }
+                        val tcol = typeColorOf(typeColors, tx.type)
                         val flagged = tx.purchase?.flagged == true || tx.expense?.flagged == true
                         ReorderBox(onStep = { d ->
                             val cur = homeDrag[date]?.let { orderDay(baseTxs, it) } ?: baseTxs
@@ -583,19 +599,23 @@ fun MarkedPage(
     markedExpenses: List<Expense> = emptyList(),
     onOpenExpense: (Expense) -> Unit = {},
     onUnmarkExpense: (Expense) -> Unit = {},
-    onColorsChanged: () -> Unit = {}
+    onColorsChanged: () -> Unit = {},
+    typeColors: Map<String, Int> = emptyMap(),
+    onTypeColorsChanged: () -> Unit = {}
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var colors by remember { mutableStateOf(Prefs.markColors(ctx)) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
     var wheelFor by remember { mutableStateOf<String?>(null) }
     var onlyColor by remember { mutableStateOf<Int?>(null) }
+    var onlyType by remember { mutableStateOf("ALL") }
+    fun typeOfExpense(e: Expense) = if (e.type == "DEBIT") "DEBIT" else "CASH"
     fun colorOf(k: String): Color = Color(colors[k] ?: MARK_RED)
     val allKeys = markedExpenses.map { "E" + it.id } + marked.map { "P" + it.id }
     val inUse = allKeys.map { colors[it] ?: MARK_RED }.distinct().sorted()
-    val shownExpenses = markedExpenses.filter { onlyColor == null || (colors["E" + it.id] ?: MARK_RED) == onlyColor }
+    val shownExpenses = markedExpenses.filter { (onlyColor == null || (colors["E" + it.id] ?: MARK_RED) == onlyColor) && (onlyType == "ALL" || onlyType == typeOfExpense(it)) }
         .sortedByDescending { it.date }
-    val shownPurchases = marked.filter { onlyColor == null || (colors["P" + it.id] ?: MARK_RED) == onlyColor }
+    val shownPurchases = marked.filter { (onlyColor == null || (colors["P" + it.id] ?: MARK_RED) == onlyColor) && (onlyType == "ALL" || onlyType == "CREDIT") }
         .sortedByDescending { it.purchaseDate }
     val shownTotal = shownExpenses.sumOf { it.amount } + shownPurchases.sumOf { it.amount - it.refunded }
     val count = marked.size + markedExpenses.size
@@ -616,6 +636,17 @@ fun MarkedPage(
                         Text(if (onlyColor == null) "All marked" else "One colour", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(amt(shownTotal), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     }
+                    TypeChips(
+                        selected = onlyType,
+                        counts = mapOf(
+                            "CREDIT" to marked.size,
+                            "DEBIT" to markedExpenses.count { typeOfExpense(it) == "DEBIT" },
+                            "CASH" to markedExpenses.count { typeOfExpense(it) == "CASH" }
+                        ),
+                        colors = typeColors,
+                        onSelect = { onlyType = it },
+                        onColorsChanged = onTypeColorsChanged
+                    )
                     // One chip per colour in use; tapping the active chip clears the filter.
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -720,7 +751,7 @@ fun MarkedPage(
 
 /** One fixed colour in the picker, ringed when it is the item's colour. */
 @Composable
-private fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit) {
+fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
             .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
@@ -733,7 +764,7 @@ private fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit) {
 
 /** Hue and brightness wheel for a free mark colour. */
 @Composable
-private fun FreeColourDialog(initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
+fun FreeColourDialog(initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
     val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
     var hue by remember { mutableStateOf(hsv[0]) }
     var sat by remember { mutableStateOf(hsv[1]) }

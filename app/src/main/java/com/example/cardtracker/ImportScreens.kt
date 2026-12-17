@@ -167,18 +167,39 @@ fun TrashPage(
     onDeleteForever: (Purchase) -> Unit,
     onRestoreExpense: (Expense) -> Unit,
     onDeleteExpenseForever: (Expense) -> Unit,
-    onEmpty: () -> Unit,
-    onBack: () -> Unit
+    onEmpty: (List<Purchase>, List<Expense>) -> Unit,
+    onBack: () -> Unit,
+    typeColors: Map<String, Int> = emptyMap(),
+    onTypeColorsChanged: () -> Unit = {},
+    showTypeFilter: Boolean = false
 ) {
+    var onlyType by remember { mutableStateOf("ALL") }
+    val pShown = if (onlyType == "ALL" || onlyType == "CREDIT") trash else emptyList()
+    val eShown = expenseTrash.filter { onlyType == "ALL" || (if (it.type == "DEBIT") "DEBIT" else "CASH") == onlyType }
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ArchiveHeader(title, onBack)
+        if (showTypeFilter) {
+            TypeChips(
+                selected = onlyType,
+                counts = mapOf(
+                    "CREDIT" to trash.size,
+                    "DEBIT" to expenseTrash.count { it.type == "DEBIT" },
+                    "CASH" to expenseTrash.count { it.type != "DEBIT" }
+                ),
+                colors = typeColors,
+                onSelect = { onlyType = it },
+                onColorsChanged = onTypeColorsChanged
+            )
+        }
         if (trash.isEmpty() && expenseTrash.isEmpty()) {
             Text("Trash is empty. Swipe a purchase left, or delete an expense, to move it here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (pShown.isEmpty() && eShown.isEmpty()) {
+            Text("Nothing of this type in the trash.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        trash.forEach { p ->
+        pShown.forEach { p ->
             androidx.compose.runtime.key("p" + p.id) {
                 val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
                 TrashCard(
@@ -189,7 +210,7 @@ fun TrashPage(
                 )
             }
         }
-        expenseTrash.forEach { e ->
+        eShown.forEach { e ->
             androidx.compose.runtime.key("e" + e.id) {
                 TrashCard(
                     title = e.merchant.ifBlank { "No merchant" },
@@ -199,8 +220,8 @@ fun TrashPage(
                 )
             }
         }
-        if (trash.isNotEmpty() || expenseTrash.isNotEmpty()) {
-            TextButton(onClick = onEmpty) { Text("Empty trash") }
+        if (pShown.isNotEmpty() || eShown.isNotEmpty()) {
+            TextButton(onClick = { onEmpty(pShown, eShown) }) { Text("Empty trash") }
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(80.dp))
     }

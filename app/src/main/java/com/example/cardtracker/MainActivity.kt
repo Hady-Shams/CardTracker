@@ -251,6 +251,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var editingCard by remember { mutableStateOf<Card?>(null) }
     var purchaseTarget by remember { mutableStateOf<Pair<Card, Purchase?>?>(null) }
     var showTrash by remember { mutableStateOf(false) }
+    var showHomeArchive by remember { mutableStateOf(false) }
     var showMarked by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var showCal by remember { mutableStateOf(false) }
@@ -281,8 +282,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     // Back closes the page he opened (trash, archive, calendar) before it leaves the tab he is on.
-    androidx.activity.compose.BackHandler(enabled = tab != 0 || showTrash || showMarked) {
+    androidx.activity.compose.BackHandler(enabled = tab != 0 || showTrash || showMarked || showHomeArchive) {
         when {
+            showHomeArchive -> showHomeArchive = false
             showTrash -> showTrash = false
             showArchive -> showArchive = false
             showInvestArchive -> showInvestArchive = false
@@ -294,6 +296,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
     var markColors by remember { mutableStateOf(Prefs.markColors(ctx)) }
+    var typeColors by remember { mutableStateOf(Prefs.typeColors(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri?.let { vm.exportTo(it) }
@@ -428,6 +431,68 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     val archiveCount = archiveLines.size
 
+    /** "12 Dec" from a stored date. */
+    fun dayLabel(d: String): String = runCatching {
+        java.time.LocalDate.parse(d).let {
+            "${it.dayOfMonth} ${it.month.name.take(3).lowercase().replaceFirstChar { c -> c.uppercase() }}"
+        }
+    }.getOrDefault(d)
+
+    // Everything archived, all three types in one list, for the Home page.
+    val archivedRows: List<ArchRow> = mutableListOf<ArchRow>().also { out ->
+        purchases.filter { it.archived }.forEach { p ->
+            val c = cards.firstOrNull { it.id == p.cardId }
+            val amount = p.amount - p.refunded
+            out.add(ArchRow(
+                key = "P" + p.id, type = "CREDIT", date = p.purchaseDate,
+                title = p.description.ifBlank { "No merchant" },
+                detail = "EGP " + amt(amount) + " \u2022 " + dayLabel(p.purchaseDate) + " \u2022 Credit" + (c?.name?.let { " \u2022 " + it } ?: ""),
+                amountText = amt(amount),
+                onUnarchive = { vm.savePurchases(listOf(p.copy(archived = false))) },
+                onOpen = {
+                    if (p.isTransfer) transfers.firstOrNull { it.purchaseId == p.id }?.let { transferTarget = Triple(it, null, 0) }
+                    else c?.let { purchaseTarget = it to p }
+                }
+            ))
+        }
+        expenses.filter { it.archived }.forEach { e ->
+            val isDebit = e.type == "DEBIT"
+            val dc = debitCards.firstOrNull { it.id == e.debitCardId }
+            out.add(ArchRow(
+                key = "E" + e.id, type = if (isDebit) "DEBIT" else "CASH", date = e.date,
+                title = e.merchant.ifBlank { "No merchant" },
+                detail = "EGP " + amt(e.amount) + " \u2022 " + dayLabel(e.date) + " \u2022 " + (if (isDebit) "Debit" else "Cash") + (dc?.name?.let { " \u2022 " + it } ?: ""),
+                amountText = amt(e.amount),
+                onUnarchive = { vm.saveExpense(e.copy(archived = false)) },
+                onOpen = { expenseTarget = e to e.type }
+            ))
+        }
+        deposits.filter { it.archived }.forEach { d ->
+            val dc = debitCards.firstOrNull { it.id == d.cardId }
+            out.add(ArchRow(
+                key = "D" + d.id, type = "DEBIT", date = d.date,
+                title = d.label.ifBlank { "Deposit" },
+                detail = "EGP " + amt(d.amount) + " \u2022 " + dayLabel(d.date) + " \u2022 Debit" + (dc?.name?.let { " \u2022 " + it } ?: ""),
+                amountText = amt(d.amount),
+                onUnarchive = { vm.saveDeposit(d.copy(archived = false)) },
+                onOpen = { dc?.let { depositTarget = it to d } }
+            ))
+        }
+        // A credit transfer already appears as its purchase row, so it is skipped here.
+        transfers.filter { t -> t.archived && purchases.none { p -> p.archived && t.purchaseId == p.id } }.forEach { t ->
+            val isDebit = t.fromRef.startsWith("D:") || t.toRef.startsWith("D:")
+            val out2 = t.fromRef == "CASH" || t.fromRef.startsWith("D:")
+            out.add(ArchRow(
+                key = "T" + t.id, type = if (isDebit) "DEBIT" else "CASH", date = t.date,
+                title = (if (out2) "To " else "From ") + refLabel(if (out2) t.toRef else t.fromRef, cards, debitCards),
+                detail = "EGP " + amt(t.amount) + " \u2022 " + dayLabel(t.date) + " \u2022 " + (if (isDebit) "Debit" else "Cash"),
+                amountText = amt(t.amount),
+                onUnarchive = { vm.setTransferArchived(t, false) },
+                onOpen = { transferTarget = Triple(t, null, 0) }
+            ))
+        }
+    }
+
     // Which list is on screen decides whose running sum the bottom bar shows. The bar itself lives
     // inside the bottom bar, so it is always drawn above the page and above the navigation inset.
     val activeSum = when {
@@ -483,12 +548,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }) { Text("+ Add card") }
         }
     ) { pad ->
-        if (tab != 1 || showCal || showArchive || showTrash) {
+        if (tab != 1 || showCal || showArchive || showTrash || showHomeArchive) {
             Box(Modifier.fillMaxSize().padding(pad)) {
                 // Home opens the same trash page, but titled plainly: it lists Credit, Debit and Cash together.
                 when (
                     if (tab == 1) (if (showTrash) 12 else if (showArchive) 11 else 10)
                     else if (showTrash) 12
+                    else if (showHomeArchive) 13
                     else tab
                 ) {
                     12 -> {
@@ -507,10 +573,18 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             onDeleteForever = { vm.deleteForever(it) },
                             onRestoreExpense = { vm.restoreExpense(it) },
                             onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
-                            onEmpty = { vm.emptyTrashScoped(segTrash, segExpenses) },
-                            onBack = { showTrash = false }
+                            onEmpty = { ps, es -> vm.emptyTrashScoped(ps, es) },
+                            onBack = { showTrash = false },
+                            typeColors = typeColors,
+                            onTypeColorsChanged = { typeColors = Prefs.typeColors(ctx) },
+                            showTypeFilter = tab == 0
                         )
                     }
+                    13 -> ArchivedPage(
+                        archivedRows, typeColors,
+                        onColorsChanged = { typeColors = Prefs.typeColors(ctx) },
+                        onBack = { showHomeArchive = false }
+                    )
                     11 -> ArchivePage(
                         when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; 2 -> "Cash archive"; else -> "Invest" },
                         archiveLines, onBack = { showArchive = false }
@@ -523,7 +597,11 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         onOpenCredit = { tab = 1 },
                         trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size + flaggedExpenses.size,
                         onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true },
+                        onOpenArchived = { showHomeArchive = true },
+                        archivedCount = archivedRows.size,
                         markColors = markColors,
+                        typeColors = typeColors,
+                        onTypeColorsChanged = { typeColors = Prefs.typeColors(ctx) },
                         onTrashPurchase = { p ->
                             vm.trashPurchase(p)
                             scope.launch {
@@ -772,7 +850,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     // Switching tabs closes the trash and archive pages, so a page opened on one tab never reappears on another.
-    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false }, activeSum)
+    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false; showHomeArchive = false }, activeSum)
     }
 
     payTarget?.let { s ->
@@ -1076,7 +1154,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             markedExpenses = flaggedExpenses,
             onOpenExpense = { expenseTarget = it to it.type },
             onUnmarkExpense = { vm.flagExpense(it) },
-            onColorsChanged = { markColors = Prefs.markColors(ctx) }
+            onColorsChanged = { markColors = Prefs.markColors(ctx) },
+            typeColors = typeColors,
+            onTypeColorsChanged = { typeColors = Prefs.typeColors(ctx) }
         )
     }
 }
