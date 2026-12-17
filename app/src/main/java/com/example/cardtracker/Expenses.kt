@@ -207,7 +207,12 @@ fun ExpensesPage(
         val upToday = java.time.LocalDate.now()
         val upcomingItems = Upcoming.list(cards, allPurchases, recurring, upToday)
         UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
-        if (showUpcoming) UpcomingPage(upcomingItems, upToday, Upcoming.pastItems(cards, allPurchases, recurring, upToday)) { showUpcoming = false }
+        if (showUpcoming) {
+            // The Previous side starts at the first thing he actually recorded, so no empty months appear.
+            val firstRecorded = (allPurchases.map { it.purchaseDate } + expenses.map { it.date })
+                .mapNotNull { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }.minOrNull()
+            UpcomingPage(upcomingItems, upToday, Upcoming.pastItems(cards, allPurchases, recurring, upToday, firstRecorded)) { showUpcoming = false }
+        }
         OutlinedTextField(
             value = query, onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),

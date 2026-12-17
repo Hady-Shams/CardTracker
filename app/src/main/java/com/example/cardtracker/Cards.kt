@@ -391,7 +391,7 @@ fun ArchiveHeader(title: String, onBack: () -> Unit) {
 
 /** One bar of the archive tree: a year at full width, a month inset to the axis its cards sit on. */
 @Composable
-private fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = startInset, end = endInset)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))

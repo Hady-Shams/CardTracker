@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.width
@@ -155,7 +158,8 @@ fun PickMessagesDialog(
 }
 
 @Composable
-fun TrashDialog(
+fun TrashPage(
+    title: String,
     trash: List<Purchase>,
     expenseTrash: List<Expense>,
     cards: List<Card>,
@@ -164,41 +168,45 @@ fun TrashDialog(
     onRestoreExpense: (Expense) -> Unit,
     onDeleteExpenseForever: (Expense) -> Unit,
     onEmpty: () -> Unit,
-    onDismiss: () -> Unit
+    onBack: () -> Unit
 ) {
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { ArchiveHeader("Trash", onDismiss) },
-        text = {
-            LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (trash.isEmpty() && expenseTrash.isEmpty()) {
-                    item { Text("Trash is empty. Swipe a purchase left, or delete an expense, to move it here.") }
-                }
-                items(trash, key = { "p" + it.id }) { p ->
-                    val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
-                    TrashCard(
-                        title = p.description.ifBlank { "No description" },
-                        sub = "${money(p.amount)} \u2022 ${p.purchaseDate} \u2022 $cardName",
-                        onRestore = { onRestore(p) },
-                        onDelete = { onDeleteForever(p) }
-                    )
-                }
-                items(expenseTrash, key = { "e" + it.id }) { e ->
-                    TrashCard(
-                        title = e.merchant.ifBlank { "No merchant" },
-                        sub = "${money(e.amount)} \u2022 ${e.date} \u2022 ${e.type.lowercase().replaceFirstChar { it.uppercase() }} expense",
-                        onRestore = { onRestoreExpense(e) },
-                        onDelete = { onDeleteExpenseForever(e) }
-                    )
-                }
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ArchiveHeader(title, onBack)
+        if (trash.isEmpty() && expenseTrash.isEmpty()) {
+            Text("Trash is empty. Swipe a purchase left, or delete an expense, to move it here.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        trash.forEach { p ->
+            androidx.compose.runtime.key("p" + p.id) {
+                val cardName = cards.firstOrNull { it.id == p.cardId }?.label ?: ""
+                TrashCard(
+                    title = p.description.ifBlank { "No description" },
+                    sub = "${money(p.amount)} \u2022 ${p.purchaseDate} \u2022 $cardName",
+                    onRestore = { onRestore(p) },
+                    onDelete = { onDeleteForever(p) }
+                )
             }
-        },
-        confirmButton = {},
-        dismissButton = { if (trash.isNotEmpty() || expenseTrash.isNotEmpty()) TextButton(onClick = onEmpty) { Text("Empty trash") } }
-    )
+        }
+        expenseTrash.forEach { e ->
+            androidx.compose.runtime.key("e" + e.id) {
+                TrashCard(
+                    title = e.merchant.ifBlank { "No merchant" },
+                    sub = "${money(e.amount)} \u2022 ${e.date} \u2022 ${e.type.lowercase().replaceFirstChar { it.uppercase() }} expense",
+                    onRestore = { onRestoreExpense(e) },
+                    onDelete = { onDeleteExpenseForever(e) }
+                )
+            }
+        }
+        if (trash.isNotEmpty() || expenseTrash.isNotEmpty()) {
+            TextButton(onClick = onEmpty) { Text("Empty trash") }
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.height(80.dp))
+    }
 }
 
-/** One trashed row, shaped like the Invest trash rows: a card with Restore and Delete. */
+/** One trashed row, shaped like the Invest trash rows: a card with Restore and Delete inside it. */
 @Composable
 private fun TrashCard(title: String, sub: String, onRestore: () -> Unit, onDelete: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp)) {

@@ -469,9 +469,19 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }) { Text("+ Add card") }
         }
     ) { pad ->
-        if (tab != 1 || showCal || showArchive) {
+        if (tab != 1 || showCal || showArchive || showTrash) {
             Box(Modifier.fillMaxSize().padding(pad)) {
-                when (if (tab == 1) (if (showArchive) 11 else 10) else tab) {
+                when (if (tab == 1) (if (showTrash) 12 else if (showArchive) 11 else 10) else tab) {
+                    12 -> TrashPage(
+                        when (cardsMode) { 0 -> "Credit trash"; 1 -> "Debit trash"; else -> "Cash trash" },
+                        trash, expenseTrash, cards,
+                        onRestore = { vm.restorePurchase(it) },
+                        onDeleteForever = { vm.deleteForever(it) },
+                        onRestoreExpense = { vm.restoreExpense(it) },
+                        onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
+                        onEmpty = { vm.emptyTrash() },
+                        onBack = { showTrash = false }
+                    )
                     11 -> ArchivePage(
                         when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; 2 -> "Cash archive"; else -> "Invest" },
                         archiveLines, onBack = { showArchive = false }
@@ -1040,19 +1050,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             markedExpenses = flaggedExpenses,
             onOpenExpense = { showMarked = false; expenseTarget = it to it.type },
             onUnmarkExpense = { vm.flagExpense(it) }
-        )
-    }
-    if (showTrash) {
-        TrashDialog(
-            trash = trash,
-            expenseTrash = expenseTrash,
-            cards = cards,
-            onRestore = { vm.restorePurchase(it) },
-            onDeleteForever = { vm.deleteForever(it) },
-            onRestoreExpense = { vm.restoreExpense(it) },
-            onDeleteExpenseForever = { vm.deleteExpenseForever(it) },
-            onEmpty = { vm.emptyTrash() },
-            onDismiss = { showTrash = false }
         )
     }
 }

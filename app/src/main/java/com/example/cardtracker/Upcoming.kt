@@ -61,12 +61,13 @@ object Upcoming {
      * The mirror of [list] for months that already went by: bills already paid and recurring payments
      * already taken, newest first. Bounded to [monthsBack] months so it stays cheap.
      */
-    fun pastItems(cards: List<Card>, purchases: List<Purchase>, recurring: List<Recurring>, today: LocalDate, monthsBack: Int = 24): List<UpcomingItem> {
+    fun pastItems(cards: List<Card>, purchases: List<Purchase>, recurring: List<Recurring>, today: LocalDate, since: LocalDate? = null): List<UpcomingItem> {
         val cutoff = YearMonth.from(today).atDay(1)
-        val floor = cutoff.minusMonths(monthsBack.toLong())
+        // Nothing before the first thing he actually recorded, so no empty months are listed.
+        val floor = since ?: purchases.mapNotNull { runCatching { LocalDate.parse(it.purchaseDate) }.getOrNull() }.minOrNull() ?: cutoff
         val bills = cards.flatMap { c ->
             Calculator.monthly(c, purchases, true)
-                .filter { it.paid && it.date.isBefore(cutoff) && it.date.isAfter(floor) }
+                .filter { it.paid && it.date.isBefore(cutoff) && !it.date.isBefore(floor) }
                 .map { UpcomingItem(it.date, c.label, it.amount, false, "b:" + c.id + ":" + it.date) }
         }
         val rec = recurring.flatMap { r ->
@@ -74,7 +75,7 @@ object Upcoming {
             var d = nextOccurrence(r, today)
             while (true) {
                 d = if (r.yearly) d.minusYears(1) else d.minusMonths(1)
-                if (!d.isAfter(floor)) break
+                if (d.isBefore(floor)) break
                 if (d.isBefore(cutoff)) out += UpcomingItem(d, r.name, r.amount, true, "r:" + r.id + ":" + d)
             }
             out
@@ -159,10 +160,17 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, past: List<Upcomin
                         }
                     } else {
                         Text("Months that already went by, newest first.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val byMonth = past.groupBy { YearMonth.from(it.date) }.toSortedMap(compareByDescending { it })
-                        if (byMonth.isEmpty()) Text("Nothing in the past yet.", style = MaterialTheme.typography.bodySmall)
-                        byMonth.forEach { (ym, list) ->
-                            androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), list, today, sum, ctx, listOf(ym), reorder = false) }
+                        val byYear = past.groupBy { it.date.year }.toSortedMap(compareByDescending { it })
+                        if (byYear.isEmpty()) Text("Nothing in the past yet.", style = MaterialTheme.typography.bodySmall)
+                        val yTog = remember { androidx.compose.runtime.mutableStateMapOf<Int, Boolean>() }
+                        byYear.forEach { (year, list) ->
+                            val yOpen = yTog[year] ?: (year == byYear.keys.first())
+                            ArchiveBar(yOpen, year.toString(), list.size, 0.dp, 0.dp) { yTog[year] = !yOpen }
+                            if (yOpen) {
+                                list.groupBy { YearMonth.from(it.date) }.toSortedMap(compareByDescending { it }).forEach { (ym, ml) ->
+                                    androidx.compose.runtime.key(ym) { Section(MONTH_TITLE.format(ym), ml, today, sum, ctx, listOf(ym), reorder = false) }
+                                }
+                            }
                         }
                     }
                     Text("Credit bills are the unpaid amounts per card and pay date. Recurring payments come from the Plan page.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
