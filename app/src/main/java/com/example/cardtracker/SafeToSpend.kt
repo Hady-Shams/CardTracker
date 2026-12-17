@@ -90,22 +90,17 @@ fun SafeToSpendCard(r: SafeResult, month: String, onClick: () -> Unit) {
     val c1 = if (neg) Color(0xFFE5484D) else Color(0xFF4CC9A0)
     val c2 = if (neg) Color(0xFF7A1F22) else Color(0xFF1F7A5E)
     val ink = Color.White
+    // A short banner: the label and the figure, nothing else, centred in whatever height it needs.
     Column(
         Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(28.dp))
-            .clickable { onClick() }.padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .clickable { onClick() }.padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.Center
     ) {
         Text("SAFE TO SPEND THIS MONTH", color = ink.copy(alpha = 0.9f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
         if (r.income <= 0) {
             Text("Add this month's income", color = ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Tap here to add it", color = ink.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
         } else {
             Text("EGP ${amtShort(r.safe)}", color = ink, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            Text("Debit + Cash this month: ${w(r.debitCash)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
-            Text("Credit bills due this month: ${w(r.creditDue)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
-            Text("Income ${w(r.income)}   Recurring still due ${w(r.recurring)}", color = ink.copy(alpha = 0.92f), style = MaterialTheme.typography.bodySmall)
         }
-        Text("Credit due later: ${w(r.dueLater)}", color = ink, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-        Text("Tap for income and details", color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.labelSmall)
     }
 }

@@ -118,7 +118,6 @@ fun ExpensesPage(
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null,
     onRankPurchase: (Purchase, Double) -> Unit = { _, _ -> }, onRankExpense: (Expense, Double) -> Unit = { _, _ -> },
     onExportCsv: (YearMonth) -> Unit = {},
-    investSlot: (@Composable () -> Unit)? = null
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var showUpcoming by remember { mutableStateOf(false) }
@@ -175,21 +174,7 @@ fun ExpensesPage(
                 onClick = { showSafe = true }
             )
         }
-        if (investSlot == null) safeCard() else {
-            val homePager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { 2 })
-            // Page two matches page one's height exactly, so the card fills the page instead of
-            // leaving a gap under it.
-            val dens = androidx.compose.ui.platform.LocalDensity.current
-            var pageH by remember { mutableStateOf(0.dp) }
-            androidx.compose.foundation.pager.HorizontalPager(homePager, pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { pg ->
-                if (pg == 0) {
-                    Box(Modifier.onSizeChanged { pageH = with(dens) { it.height.toDp() } }) { safeCard() }
-                } else {
-                    Box(if (pageH > 0.dp) Modifier.height(pageH) else Modifier) { investSlot() }
-                }
-            }
-            PagerDots(2, homePager.currentPage)
-        }
+        safeCard()
         if (showSafe) androidx.compose.ui.window.Dialog(
             onDismissRequest = { showSafe = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -244,7 +229,7 @@ fun ExpensesPage(
                 ) {
                     Text(t.first, color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(amtShort(t.second), color = Color(0xFF1B1B1B), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("${pct(t.second)}% of total", color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelSmall)
+                    Text(if (UiState.hideAmounts) "\u2022\u2022\u2022" else "${pct(t.second)}% of total", color = Color(0xFF1B1B1B), style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -311,11 +296,11 @@ fun ExpensesPage(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Budget", fontWeight = FontWeight.Bold)
-                        Text("${money(spentNow).substringBefore('.')} / ${money(budget).substringBefore('.')}", style = MaterialTheme.typography.bodySmall)
+                        Text("${amtShort(spentNow)} / ${amtShort(budget)}", style = MaterialTheme.typography.bodySmall)
                     }
                     LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = col, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
                     Text(
-                        if (ratio >= 1f) "Over budget by ${money(spentNow - budget)}" else "${(ratio * 100).toInt()}% used, ${money(budget - spentNow)} left",
+                        if (ratio >= 1f) "Over budget by ${amt(spentNow - budget)}" else pctText((ratio * 100).toInt()) + " used, " + amt(budget - spentNow) + " left",
                         color = col, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold
                     )
                 }

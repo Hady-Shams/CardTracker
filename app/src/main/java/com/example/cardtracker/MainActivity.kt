@@ -196,10 +196,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val investTrash by vm.investTrash.collectAsState()
     var showInvestArchive by remember { mutableStateOf(false) }
     var showInvestTrash by remember { mutableStateOf(false) }
-    // One number for both the Invest segment header and the Home card: they cannot disagree.
-    val investSums = investAccounts.filter { !it.archived }.map { Invest.summary(it, investEntries, transfers) }
-    val investTotal = investSums.sumOf { it.value }
-    val investInvested = investSums.sumOf { it.invested }
     // Trashed accounts keep their names so old transfers still read properly.
     InvestNames.map = (investAccounts + investTrash).associate { "I:" + it.id to it.name }
     var transferPresetTo by remember { mutableStateOf<String?>(null) }
@@ -488,12 +484,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     )
                     0 -> ExpensesPage(
                         cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
-                        investSlot = {
-                            TotalWealthCard(investTotal, investInvested, Modifier.fillMaxSize()) {
-                                // Editing lives in the Invest segment; Home only shows the number.
-                                tab = 1; cardsMode = 3; showCal = false; showArchive = false
-                            }
-                        },
                         onAdd = { expenseTarget = null to it },
                         onEditExpense = { expenseTarget = it to it.type },
                         onEditPurchase = { c, p -> purchaseTarget = c to p },

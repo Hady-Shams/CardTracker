@@ -120,8 +120,9 @@ object Invest {
         return InvestSummary(a, invested, value, last?.date)
     }
 
-    fun pctText(p: Double?): String = if (p == null) "" else String.format(Locale.US, "%+.1f%%", p)
-    fun signed(v: Double): String = (if (v > 0) "+" else if (v < 0) "-" else "") + amt(kotlin.math.abs(v))
+    fun pctText(p: Double?): String = if (p == null) "" else if (UiState.hideAmounts) "\u2022\u2022\u2022" else String.format(Locale.US, "%+.1f%%", p)
+    fun signed(v: Double): String = if (UiState.hideAmounts) "\u2022\u2022\u2022"
+        else (if (v > 0) "+" else if (v < 0) "-" else "") + money(kotlin.math.abs(v))
 }
 
 private val GAIN = Color(0xFF4CC9A0)

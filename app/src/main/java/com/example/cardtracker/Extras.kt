@@ -101,7 +101,7 @@ fun BudgetCard(budget: Double, purchases: List<Purchase>) {
             Text("Monthly budget", style = MaterialTheme.typography.titleMedium)
             LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
                 color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
-            Text("Spent ${money(spent)} of ${money(budget)} (${(ratio * 100).toInt()}%)")
+            Text("Spent ${money(spent)} of ${money(budget)} (${pctText((ratio * 100).toInt())})")
             if (bad) Text("You passed this month's budget by ${money(spent - budget)}", fontWeight = FontWeight.SemiBold)
             else if (warn) Text("Careful: ${money(budget - spent)} left this month", fontWeight = FontWeight.SemiBold)
         }
@@ -191,7 +191,7 @@ fun StatsDialog(cards: List<Card>, purchases: List<Purchase>, expenses: List<Exp
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(12.dp).background(PALETTE[i % PALETTE.size]))
                     Text("  " + s.first, Modifier.weight(1f))
-                    Text(money(s.second) + "  (" + (s.second / total * 100).toInt() + "%)")
+                    Text(money(s.second) + "  (" + pctText((s.second / total * 100).toInt()) + ")")
                 }
             }
         }
@@ -526,13 +526,13 @@ fun InsightsSection(purchases: List<Purchase>, expenses: List<Expense>) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f).background(Color(0xFFF26B3A), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
             Text("${mn(ym)} vs ${mn(last)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
-            Text(if (pct == null) "-" else (if (pct >= 0) "+" else "") + "$pct%", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text(if (pct == null) "-" else if (UiState.hideAmounts) "\u2022\u2022\u2022" else (if (pct >= 0) "+" else "") + "$pct%", color = Color.White, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("${money(now).substringBefore('.')} vs ${money(before).substringBefore('.')}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
         }
         Column(Modifier.weight(1f).background(Color(0xFF5B6CFF), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp)) {
             Text("Top merchant", color = Color.White, style = MaterialTheme.typography.labelMedium)
             Text(byMerchant?.first ?: "-", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(if (byMerchant != null && now > 0) "${money(byMerchant.second).substringBefore('.')} EGP, ${Math.round(byMerchant.second / now * 100)}% of spending" else "", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
+            Text(if (byMerchant != null && now > 0) "${money(byMerchant.second).substringBefore('.')} EGP, ${pctText(Math.round(byMerchant.second / now * 100).toInt())} of spending" else "", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall)
         }
     }
     Row(Modifier.fillMaxWidth().background(Color(0xFFF7B731), androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

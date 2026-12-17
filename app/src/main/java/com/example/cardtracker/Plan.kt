@@ -193,7 +193,7 @@ private fun BudgetsTab(purchases: List<Purchase>, expenses: List<Expense>, onMon
             val r = totalSpent / monthly
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("EGP ${whole(monthly)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${(r * 100).toInt()}% used", color = ratioColor(r), fontWeight = FontWeight.Bold)
+                Text(pctText((r * 100).toInt()) + " used", color = ratioColor(r), fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(progress = { r.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = ratioColor(r), trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
