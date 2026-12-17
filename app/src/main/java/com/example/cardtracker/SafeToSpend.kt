@@ -86,54 +86,39 @@ object SpentBreakdown {
 private fun w(v: Double) = amtShort(v)
 
 @Composable
-fun SafeToSpendCard(
-    r: SafeResult,
-    spent: Double,
-    budget: Double,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val neg = r.safe < 0
-    val ratio = if (budget > 0) (spent / budget).toFloat() else 0f
-    val over = budget > 0 && ratio >= 1f
-    val warn = budget > 0 && ratio >= 0.8f
-    val (c1, c2) = when {
-        over || neg -> Color(0xFFE5484D) to Color(0xFF7A1F22)
-        warn -> Color(0xFFF7B731) to Color(0xFFB8791A)
-        else -> Color(0xFF4CC9A0) to Color(0xFF1F7A5E)
-    }
-    val ink = Color.White
-    // The bar and its two numbers give away the same share of the budget that the dots hide.
-    val showBar = budget > 0 && r.income > 0 && !UiState.hideAmounts
+fun TotalSpentCard(total: Double, budget: Double, safe: Double, onClick: () -> Unit) {
+    val on = MaterialTheme.colorScheme.onPrimary
+    val ratio = if (budget > 0) (total / budget).toFloat() else 0f
+    // The card keeps its purple; the safe-to-spend number is the only thing that carries the state.
+    val safeCol = if (safe > 0) Color(0xFF4CC9A0) else Color(0xFFE5484D)
     Column(
-        modifier.fillMaxWidth()
-            .background(Brush.linearGradient(listOf(c1, c2)), RoundedCornerShape(26.dp))
-            .clickable { onClick() }.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp))
+            .clickable { onClick() }.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // One row, and neither side may wrap: the card's height is fixed to the Upcoming card's.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "SAFE TO SPEND THIS MONTH", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
-                color = ink.copy(alpha = 0.9f), maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-            if (r.income <= 0) {
-                Text("Add this month's income", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
-            } else {
-                Text(amtPlain(r.safe), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+        Text("TOTAL SPENT", color = on.copy(alpha = 0.85f), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+        Text(
+            "EGP " + amt(total) + if (budget > 0) " / " + amtShort(budget) else "",
+            color = on, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, maxLines = 1
+        )
+        // Measured spent against the limit, so the bar agrees with the slash above it.
+        // Hidden in privacy mode: a filled bar gives away the share the dots hide.
+        if (budget > 0 && !UiState.hideAmounts) {
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(on.copy(alpha = 0.28f))) {
+                Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).fillMaxHeight().background(on))
             }
         }
-        if (showBar) {
-            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(ink.copy(alpha = 0.28f))) {
-                Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).fillMaxHeight().background(ink))
+        Column(
+            Modifier.fillMaxWidth().background(on.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Safe to spend", color = on, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.width(10.dp))
+                Text(amt(safe), color = safeCol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(amtPlain(spent) + " spent", style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.85f))
-                Text(amtPlain(budget) + " limit", style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = 0.85f))
-            }
+            Text("Tap to see details", color = on.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

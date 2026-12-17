@@ -1,6 +1,7 @@
 package com.example.cardtracker
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.offset
@@ -63,11 +64,14 @@ import java.time.YearMonth
 val CAT_COLORS = listOf(Color(0xFFF26B3A), Color(0xFF5B6CFF), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFFB39DDB), Color(0xFFE91E63), Color(0xFF26A69A), Color(0xFF8D6E63))
 val FLAG_RED = Color(0xFFE53935)
 
-/** Eight mark colours that stay legible as a 10dp dot on the dark theme. */
+/** The seven fixed mark colours. The eighth slot in the picker is the colour wheel. */
 val MARK_PALETTE = listOf(
     0xFFE53935.toInt(), 0xFFF26B3A.toInt(), 0xFFF7B731.toInt(), 0xFF4CC9A0.toInt(),
-    0xFF2BC4C4.toInt(), 0xFF5B6CFF.toInt(), 0xFFA06CFF.toInt(), 0xFFFF6FA8.toInt()
+    0xFF2BC4C4.toInt(), 0xFF5B6CFF.toInt(), 0xFFA06CFF.toInt()
 )
+
+/** Hue ring for the wheel slot and the free picker. */
+val MARK_WHEEL_COLORS = listOf(Color.Red, Color.Magenta, Color.Blue, Color.Cyan, Color.Green, Color.Yellow, Color.Red)
 val C_CREDIT = Color(0xFF5B6CFF)
 val C_DEBIT = Color(0xFFF7B731)
 val C_CASH = Color(0xFF4CC9A0)
@@ -175,19 +179,8 @@ fun ExpensesPage(
                 }
             }
         }
-        // The two cards are siblings, so the safe card takes its height from the Upcoming card below it.
-        val dens = androidx.compose.ui.platform.LocalDensity.current
-        var upcomingH by remember { mutableStateOf(0.dp) }
-        val safeCard: @Composable () -> Unit = {
-            SafeToSpendCard(
-                SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now()),
-                spent = total,
-                budget = budget,
-                onClick = { showSafe = true },
-                modifier = if (upcomingH > 0.dp) Modifier.height(upcomingH) else Modifier
-            )
-        }
-        safeCard()
+        val safeNow = SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now())
+        TotalSpentCard(total = total, budget = budget, safe = safeNow.safe, onClick = { showSafe = true })
         if (showSafe) androidx.compose.ui.window.Dialog(
             onDismissRequest = { showSafe = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -204,9 +197,7 @@ fun ExpensesPage(
         }
         val upToday = java.time.LocalDate.now()
         val upcomingItems = Upcoming.list(cards, allPurchases, recurring, upToday)
-        Box(Modifier.onSizeChanged { h -> if (upcomingH == 0.dp) upcomingH = with(dens) { h.height.toDp() } }) {
-            UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
-        }
+        UpcomingCard(upcomingItems, upToday) { showUpcoming = true }
         if (showUpcoming) {
             // The Previous side starts at the first thing he actually recorded, so no empty months appear.
             val firstRecorded = (allPurchases.map { it.purchaseDate } + expenses.map { it.date })
@@ -225,14 +216,6 @@ fun ExpensesPage(
                 Text("  Marked" + if (markedCount > 0) " ($markedCount)" else "")
             }
             OutlinedButton(onClick = onOpenTrash, modifier = Modifier.weight(1f)) { Text("Trash" + if (trashCount > 0) " ($trashCount)" else "") }
-        }
-        // total tile
-        Column(
-            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp)).padding(20.dp)
-        ) {
-            Text("Total spent", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.bodyMedium)
-            Text("EGP ${amt(total)}", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-            Text("Credit + Debit + Cash", color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
         }
         // split tiles (tap to filter the list below)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,26 +282,6 @@ fun ExpensesPage(
                     Box(Modifier.weight(1f).background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).clickable { onAdd("DEBIT") }.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Text("+ Debit", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
-                }
-            }
-        }
-        // budget
-        if (budget > 0) {
-            val spentNow = if (ym == YearMonth.now()) total else total
-            val ratio = (spentNow / budget).toFloat()
-            val col = when { ratio >= 1f -> MaterialTheme.colorScheme.error; ratio >= 0.8f -> MaterialTheme.colorScheme.primary; else -> C_CASH }
-            M3Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Budget", fontWeight = FontWeight.Bold)
-                        Text("${amtShort(spentNow)} / ${amtShort(budget)}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    // Hidden in privacy mode: a filled bar gives away the share of the budget that dots are meant to hide.
-                    if (!UiState.hideAmounts) LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(10.dp), color = col, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
-                    Text(
-                        if (ratio >= 1f) "Over budget by ${amt(spentNow - budget)}" else pctText((ratio * 100).toInt()) + " used, " + amt(budget - spentNow) + " left",
-                        color = col, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold
-                    )
                 }
             }
         }
@@ -625,6 +588,7 @@ fun MarkedPage(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var colors by remember { mutableStateOf(Prefs.markColors(ctx)) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
+    var wheelFor by remember { mutableStateOf<String?>(null) }
     var onlyColor by remember { mutableStateOf<Int?>(null) }
     fun colorOf(k: String): Color = Color(colors[k] ?: MARK_RED)
     val allKeys = markedExpenses.map { "E" + it.id } + marked.map { "P" + it.id }
@@ -711,23 +675,27 @@ fun MarkedPage(
             title = { Text("Mark colour") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    MARK_PALETTE.chunked(4).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEach { c ->
-                                val cur = (colors[k] ?: MARK_RED) == c
-                                Box(
-                                    Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(if (cur) MaterialTheme.colorScheme.onSurface else Color.Transparent)
-                                        .clickable {
-                                            Prefs.setMarkColor(ctx, k, c)
-                                            colors = Prefs.markColors(ctx)
-                                            paletteFor = null
-                                            onColorsChanged()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Box(Modifier.size(if (cur) 32.dp else 38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(c)))
-                                }
+                    val cur = colors[k] ?: MARK_RED
+                    fun pick(c: Int) {
+                        Prefs.setMarkColor(ctx, k, c)
+                        colors = Prefs.markColors(ctx)
+                        paletteFor = null
+                        onColorsChanged()
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MARK_PALETTE.take(4).forEach { c -> MarkSwatch(c, cur == c) { pick(c) } }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MARK_PALETTE.drop(4).forEach { c -> MarkSwatch(c, cur == c) { pick(c) } }
+                        // Eighth slot: the wheel, which opens the free picker.
+                        Box(
+                            Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS))
+                                .clickable { wheelFor = k; paletteFor = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!MARK_PALETTE.contains(cur)) {
+                                Box(Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(cur)))
                             }
                         }
                     }
@@ -736,6 +704,88 @@ fun MarkedPage(
             confirmButton = { TextButton(onClick = { paletteFor = null }) { Text("Close") } }
         )
     }
+    wheelFor?.let { k ->
+        FreeColourDialog(
+            initial = Color(colors[k] ?: MARK_RED),
+            onPick = { c ->
+                Prefs.setMarkColor(ctx, k, c.toArgb())
+                colors = Prefs.markColors(ctx)
+                wheelFor = null
+                onColorsChanged()
+            },
+            onDismiss = { wheelFor = null }
+        )
+    }
+}
+
+/** One fixed colour in the picker, ringed when it is the item's colour. */
+@Composable
+private fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(if (selected) 32.dp else 38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(color)))
+    }
+}
+
+/** Hue and brightness wheel for a free mark colour. */
+@Composable
+private fun FreeColourDialog(initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
+    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
+    var hue by remember { mutableStateOf(hsv[0]) }
+    var sat by remember { mutableStateOf(hsv[1]) }
+    var bright by remember { mutableStateOf(hsv[2].coerceIn(0.15f, 1f)) }
+    val picked = Color.hsv(hue, sat, bright)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Custom colour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Canvas(
+                    Modifier.size(220.dp).pointerInput(Unit) {
+                        fun take(x: Float, y: Float) {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val dx = x - cx
+                            val dy = y - cy
+                            val maxR = size.width / 2f
+                            sat = (kotlin.math.hypot(dx, dy) / maxR).coerceIn(0f, 1f)
+                            hue = ((Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()) + 360.0) % 360.0).toFloat()
+                        }
+                        detectDragGestures(
+                            onDragStart = { take(it.x, it.y) },
+                            onDrag = { change, _ -> change.consume(); take(change.position.x, change.position.y) }
+                        )
+                    }
+                ) {
+                    val rad = size.minDimension / 2f
+                    drawCircle(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS), radius = rad, center = center)
+                    drawCircle(
+                        androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0f)), center = center, radius = rad),
+                        radius = rad, center = center
+                    )
+                    if (bright < 1f) drawCircle(Color.Black.copy(alpha = 1f - bright), radius = rad, center = center)
+                    val a = Math.toRadians(hue.toDouble())
+                    val rr = sat * rad
+                    drawCircle(
+                        Color.White, radius = 9.dp.toPx(),
+                        center = Offset(center.x + (kotlin.math.cos(a) * rr).toFloat(), center.y + (kotlin.math.sin(a) * rr).toFloat()),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                }
+                androidx.compose.material3.Slider(value = bright, onValueChange = { bright = it }, valueRange = 0.15f..1f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(picked))
+                    Text("Drag to pick", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onPick(picked) }) { Text("Done") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /** One marked row: the item, its detail line, and the two ways off the list. */
