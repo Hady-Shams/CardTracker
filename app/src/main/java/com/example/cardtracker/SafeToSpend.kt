@@ -90,7 +90,7 @@ fun TotalSpentCard(total: Double, budget: Double, safe: Double, onClick: () -> U
     val on = MaterialTheme.colorScheme.onPrimary
     val ratio = if (budget > 0) (total / budget).toFloat() else 0f
     // The card keeps its purple; the safe-to-spend number is the only thing that carries the state.
-    val safeCol = if (safe > 0) Color(0xFF4CC9A0) else Color(0xFFE5484D)
+    val safeCol = if (safe > 0) Color(0xFF4CC9A0) else Color(0xFFB3261E)
     Column(
         Modifier.fillMaxWidth()
             .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(28.dp))

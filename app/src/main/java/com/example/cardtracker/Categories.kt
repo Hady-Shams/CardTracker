@@ -102,7 +102,7 @@ fun CategoriesScreen(
                         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(20.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(g.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text("${g.count} items  ${money(g.total).substringBefore('.')}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${g.count} items  ${amtShort(g.total)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 cats.filter { it != "Other" }.forEach { c ->
@@ -125,7 +125,7 @@ fun CategoriesScreen(
                                     Text(c, fontWeight = FontWeight.SemiBold)
                                     Text("${counts[c]} items this month", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Text(money(v).substringBefore('.'), fontWeight = FontWeight.Bold, modifier = Modifier.clickable { open = c; renameText = c })
+                                Text(amtShort(v), fontWeight = FontWeight.Bold, modifier = Modifier.clickable { open = c; renameText = c })
                                 Text("  >", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { open = c; renameText = c })
                             }
                             run {
@@ -136,12 +136,12 @@ fun CategoriesScreen(
                                 Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     LinearProgressIndicator(progress = { frac.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = barColor, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("Last month: ${money(lastV).substringBefore('.')}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("Last month: ${amtShort(lastV)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         TextButton(onClick = { capEdit = c }) {
-                                            Text(if (cap > 0) "Cap: ${money(cap).substringBefore('.')}/mo" else "Set monthly cap", style = MaterialTheme.typography.labelSmall)
+                                            Text(if (cap > 0) "Cap: ${amtShort(cap)}/mo" else "Set monthly cap", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
-                                    if (cap > 0 && v >= cap) Text("Over the monthly cap by ${money(v - cap).substringBefore('.')}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
+                                    if (cap > 0 && v >= cap) Text("Over the monthly cap by ${amtShort(v - cap)}", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE53935), fontWeight = FontWeight.Bold)
                                     else if (cap > 0 && v >= cap * 0.8) Text("Close to the monthly cap", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFFB020), fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -182,7 +182,7 @@ fun CategoriesScreen(
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     OutlinedTextField(txt, { txt = it.filter { ch -> ch.isDigit() || ch == '.' } }, label = { Text("Cap per month (0 = none)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                                    Text("This month so far: ${money(totals.firstOrNull { it.first == c }?.second ?: 0.0)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("This month so far: ${amt(totals.firstOrNull { it.first == c }?.second ?: 0.0)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             },
                             confirmButton = {
@@ -191,7 +191,7 @@ fun CategoriesScreen(
                                     caps = if (v > 0) caps + (c to v) else caps - c
                                     Prefs.setBudgets(ctx, caps)
                                     val spentNow = totals.firstOrNull { it.first == c }?.second ?: 0.0
-                                    if (v > 0 && spentNow > v) capBanner = "$c is over its cap: ${money(spentNow)} of ${money(v)} this month"
+                                    if (v > 0 && spentNow > v) capBanner = "$c is over its cap: ${amt(spentNow)} of ${amt(v)} this month"
                                     capEdit = null; rev++
                                 }) { Text("Save") }
                             },
@@ -225,7 +225,7 @@ fun CategoriesScreen(
                                     Text(r.date + if (r.p != null) " | Credit" else " | " + r.e!!.type.lowercase().replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Text(money(r.amount), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                                Text(amt(r.amount), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                             }
                             if (edit) {
                                 Text("Move to:", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))

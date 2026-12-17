@@ -241,7 +241,7 @@ fun ExpensesPage(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(10.dp).background(catColor(ctx0, n, Prefs.categories(ctx0)), RoundedCornerShape(5.dp)))
                             Text("  $n", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                            Text(money(v).substringBefore('.'), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(amtShort(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -313,7 +313,7 @@ fun ExpensesPage(
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Daily spending", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Text(selDay?.let { "${dlabel(it)}:  EGP ${money(perDay[it]).substringBefore('.')}" } ?: "Tap a bar",
+                        Text(selDay?.let { "${dlabel(it)}:  EGP ${amtShort(perDay[it])}" } ?: "Tap a bar",
                             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
                             color = if (selDay != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -336,7 +336,7 @@ fun ExpensesPage(
                         Text("1", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("$daysInMonth", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text("Highest day: ${dlabel(topDay)}, EGP ${money(perDay[topDay]).substringBefore('.')}",
+                    Text("Highest day: ${dlabel(topDay)}, EGP ${amtShort(perDay[topDay])}",
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.SemiBold)
                 }
             }
