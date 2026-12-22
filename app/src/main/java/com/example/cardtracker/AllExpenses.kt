@@ -263,11 +263,13 @@ fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String,
 fun AllExpensesPage(
     txs: List<Tx>,
     typeColors: Map<String, Int>,
+    sum: SumState? = null,
     onMarkColorsChanged: () -> Unit,
     onOpen: (Tx) -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
+    if (sum != null) SumBackHandler(sum)
     var q by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("ALL") }
     var markedOn by remember { mutableStateOf(false) }
@@ -293,108 +295,112 @@ fun AllExpensesPage(
             )
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable { onBack() }, contentAlignment = Alignment.Center) {
-                BackArrowIcon(MaterialTheme.colorScheme.onSurface)
-            }
-            Text(
-                "All expenses", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp)
-            )
-            EyeButton()
-        }
-        OutlinedTextField(
-            value = q, onValueChange = { q = it },
-            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
-            placeholder = { Text("Search all expenses") },
-            trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
-        )
-
-        // Type filter: its own row, folds only on its own chevron.
-        CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
-            FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true }
-        }) {
-            listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
-                SelectablePill(historyFilterLabel(k), k == type) { type = k }
-            }
-        }
-
-        // Marked filter: its own row, the bookmark chip first, then one chip per mark colour in use.
-        CollapsibleFilterRow(open = markedOpen, onOpen = { markedOpen = it }, collapsed = {
-            FilterPill(
-                icon = {
-                    if (markedOn && markColour != null) Box(Modifier.size(10.dp).background(Color(markColour!!), CircleShape))
-                    else BookmarkIcon(MaterialTheme.colorScheme.onSurface, 14)
-                },
-                label = "Marked ($markedTotal)"
-            ) { markedOpen = true }
-        }) {
-            MarkChip(
-                dot = null, count = markedTotal, selected = markedOn && markColour == null,
-                onClick = {
-                    if (markedOn && markColour == null) { markedOn = false } else { markedOn = true; markColour = null }
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(40.dp).clip(CircleShape).clickable { onBack() }, contentAlignment = Alignment.Center) {
+                    BackArrowIcon(MaterialTheme.colorScheme.onSurface)
                 }
+                Text(
+                    "All expenses", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp)
+                )
+                EyeButton()
+            }
+            OutlinedTextField(
+                value = q, onValueChange = { q = it },
+                modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(28.dp),
+                placeholder = { Text("Search all expenses") },
+                trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
             )
-            colourCounts.forEach { (c, list) ->
+
+            // Type filter: its own row, folds only on its own chevron.
+            CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
+                FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true }
+            }) {
+                listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
+                    SelectablePill(historyFilterLabel(k), k == type) { type = k }
+                }
+            }
+
+            // Marked filter: its own row, the bookmark chip first, then one chip per mark colour in use.
+            CollapsibleFilterRow(open = markedOpen, onOpen = { markedOpen = it }, collapsed = {
+                FilterPill(
+                    icon = {
+                        if (markedOn && markColour != null) Box(Modifier.size(10.dp).background(Color(markColour!!), CircleShape))
+                        else BookmarkIcon(MaterialTheme.colorScheme.onSurface, 14)
+                    },
+                    label = "Marked ($markedTotal)"
+                ) { markedOpen = true }
+            }) {
                 MarkChip(
-                    dot = Color(c), count = list.size, selected = markedOn && markColour == c,
+                    dot = null, count = markedTotal, selected = markedOn && markColour == null,
                     onClick = {
-                        if (markedOn && markColour == c) markColour = null else { markedOn = true; markColour = c }
+                        if (markedOn && markColour == null) { markedOn = false } else { markedOn = true; markColour = null }
                     }
                 )
+                colourCounts.forEach { (c, list) ->
+                    MarkChip(
+                        dot = Color(c), count = list.size, selected = markedOn && markColour == c,
+                        onClick = {
+                            if (markedOn && markColour == c) markColour = null else { markedOn = true; markColour = c }
+                        }
+                    )
+                }
             }
-        }
 
-        Text(
-            historyCountLabel(shown.size, type, markedOn),
-            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        if (shown.isEmpty()) {
             Text(
-                if (txs.isEmpty()) "No expenses yet." else "Nothing matches here.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                historyCountLabel(shown.size, type, markedOn),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        } else {
-            val byYear = shown.groupBy { it.date.take(4) }
-            val yKeys = byYear.keys.sortedDescending()
-            val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-            val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
-            yKeys.forEach { y ->
-                val yl = byYear[y]!!
-                val yOpen = yTog[y] ?: (y == yKeys.first())
-                ArchiveBar(yOpen, y, yl.size, 0.dp, 0.dp) { yTog[y] = !yOpen }
-                if (yOpen) {
-                    val months = yl.groupBy { it.date.take(7) }
-                    months.keys.sortedDescending().forEach { m ->
-                        val ml = months[m]!!
-                        val mOpen = mTog[m] ?: false
-                        ArchiveBar(
-                            mOpen, historyMonthLabel(m), ml.size, 10.dp, 8.dp,
-                            trailing = "EGP " + amt(ml.sumOf { it.amount })
-                        ) { mTog[m] = !mOpen }
-                        if (mOpen) ml.sortedByDescending { it.date }.forEach { t ->
-                            key(histKey(t)) {
-                                HistoryRow(
-                                    t = t,
-                                    dot = typeColorOf(typeColors, t.type),
-                                    marked = histMarked(t),
-                                    markColor = Color(colors[histKey(t)] ?: MARK_RED),
-                                    onOpen = { onOpen(t) },
-                                    onDot = { paletteFor = histKey(t) },
-                                    modifier = Modifier.padding(start = 10.dp, end = 8.dp)
-                                )
+
+            if (shown.isEmpty()) {
+                Text(
+                    if (txs.isEmpty()) "No expenses yet." else "Nothing matches here.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                val byYear = shown.groupBy { it.date.take(4) }
+                val yKeys = byYear.keys.sortedDescending()
+                val yTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+                val mTog = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+                yKeys.forEach { y ->
+                    val yl = byYear[y]!!
+                    val yOpen = yTog[y] ?: (y == yKeys.first())
+                    ArchiveBar(yOpen, y, yl.size, 0.dp, 0.dp) { yTog[y] = !yOpen }
+                    if (yOpen) {
+                        val months = yl.groupBy { it.date.take(7) }
+                        months.keys.sortedDescending().forEach { m ->
+                            val ml = months[m]!!
+                            val mOpen = mTog[m] ?: false
+                            ArchiveBar(
+                                mOpen, historyMonthLabel(m), ml.size, 10.dp, 8.dp,
+                                trailing = "EGP " + amt(ml.sumOf { it.amount })
+                            ) { mTog[m] = !mOpen }
+                            if (mOpen) ml.sortedByDescending { it.date }.forEach { t ->
+                                key(histKey(t)) {
+                                    HistoryRow(
+                                        t = t,
+                                        dot = typeColorOf(typeColors, t.type),
+                                        marked = histMarked(t),
+                                        markColor = Color(colors[histKey(t)] ?: MARK_RED),
+                                        onOpen = { onOpen(t) },
+                                        onDot = { paletteFor = histKey(t) },
+                                        sum = sum,
+                                        modifier = Modifier.padding(start = 10.dp, end = 8.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        if (sum != null && sum.picked.isNotEmpty()) SumBar(sum, Modifier.padding(bottom = 12.dp))
     }
 
     MarkColourEditor(
@@ -497,7 +503,7 @@ private fun MarkChip(dot: Color?, count: Int, selected: Boolean, onClick: () -> 
 @Composable
 private fun HistoryRow(
     t: Tx, dot: Color, marked: Boolean, markColor: Color,
-    onOpen: () -> Unit, onDot: () -> Unit, modifier: Modifier = Modifier
+    onOpen: () -> Unit, onDot: () -> Unit, sum: SumState? = null, modifier: Modifier = Modifier
 ) {
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -528,6 +534,6 @@ private fun HistoryRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text(amt(t.amount), fontWeight = FontWeight.Bold)
+        SumAmount(amt(t.amount), histKey(t), sum, t.amount, MaterialTheme.colorScheme.onSurface)
     }
 }

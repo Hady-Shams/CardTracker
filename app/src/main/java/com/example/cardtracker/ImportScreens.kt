@@ -235,7 +235,7 @@ fun TrashPage(
         if (pShown.isNotEmpty() || eShown.isNotEmpty()) {
             TextButton(onClick = { onEmpty(pShown, eShown) }) { Text("Empty trash") }
         }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(80.dp))
+        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
 }
 

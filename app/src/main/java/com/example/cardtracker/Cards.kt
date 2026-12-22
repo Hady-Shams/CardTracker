@@ -478,7 +478,7 @@ fun ArchivePage(title: String, lines: List<TxLine>, onBack: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(80.dp))
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,12 +70,13 @@ fun spentIn(purchases: List<Purchase>, ym: YearMonth): Double =
         .sumOf { it.amount - it.refunded }
 
 @Composable
-fun FullScreen(title: String, onClose: () -> Unit, content: @Composable () -> Unit) {
+fun FullScreen(title: String, onClose: () -> Unit, bottomPad: androidx.compose.ui.unit.Dp = 100.dp, content: @Composable () -> Unit) {
     // The scroll is the page root, exactly like the Expenses and Plan tabs: the padding lives inside
-    // the scroll, so content runs to the bottom edge and passes under the floating bar.
+    // the scroll, so content runs to the bottom edge. [bottomPad] reserves room for the floating bar
+    // on a tab, and drops to a small value on a page where the bar is hidden.
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomPad),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge)
@@ -133,7 +135,7 @@ fun CalendarDialog(cards: List<Card>, purchases: List<Purchase>, onClose: () -> 
     val dues = cards.flatMap { c -> Calculator.monthly(c, purchases, false).map { Triple(it.date, c, it.amount) } }
     val inMonth = dues.filter { YearMonth.from(it.first) == ym }
     val byDay = inMonth.groupBy { it.first.dayOfMonth }
-    FullScreen("Payments calendar", onClose) {
+    FullScreen("Payments calendar", onClose, 16.dp) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { ym = ym.minusMonths(1) }) { Text("<") }
             Text("${ym.month.name.lowercase().replaceFirstChar { it.uppercase() }} ${ym.year}", style = MaterialTheme.typography.titleMedium)
@@ -257,6 +259,7 @@ fun deviceSecure(c: Context): Boolean =
 @Composable
 fun SettingsDialog(
     onClose: () -> Unit,
+    onDepthChanged: (Boolean) -> Unit = {},
     onBudgetSaved: () -> Unit,
     onExport: () -> Unit,
     onRestorePicked: () -> Unit,
@@ -277,6 +280,8 @@ fun SettingsDialog(
     var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 3 Merchants, 4 Apps to read, 5 SMS senders
     var learnerScope by remember { mutableStateOf<String?>(null) }
     var backTo by remember { mutableStateOf(1) }
+    // Tell the host when a sub-page is open, so it can hide the bottom bar the way a full page does.
+    LaunchedEffect(rulesPage) { onDepthChanged(rulesPage != 0) }
     androidx.activity.compose.BackHandler(enabled = rulesPage != 0) {
         rulesPage = when {
             rulesPage == 2 -> backTo
@@ -284,11 +289,11 @@ fun SettingsDialog(
             else -> 0
         }
     }
-    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }, { backTo = 1; rulesPage = 3 }) }
-    else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = backTo }) { MessageLearnerPage(toast, learnerScope, learnerScope != null) }
-    else if (rulesPage == 3) FullScreen("Merchants Categories", { rulesPage = 1 }) { LearnedMerchantsPage() }
-    else if (rulesPage == 4) FullScreen("Apps to read", { rulesPage = 0 }) { AppsToReadPage(toast) { src -> learnerScope = src; backTo = 4; rulesPage = 2 } }
-    else if (rulesPage == 5) FullScreen("SMS senders", { rulesPage = 0 }) { SmsSendersPage(toast, { src -> learnerScope = src; backTo = 5; rulesPage = 2 }, onPickSms) }
+    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }, 16.dp) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }, { backTo = 1; rulesPage = 3 }) }
+    else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = backTo }, 16.dp) { MessageLearnerPage(toast, learnerScope, learnerScope != null) }
+    else if (rulesPage == 3) FullScreen("Merchants Categories", { rulesPage = 1 }, 16.dp) { LearnedMerchantsPage() }
+    else if (rulesPage == 4) FullScreen("Apps to read", { rulesPage = 0 }, 16.dp) { AppsToReadPage(toast) { src -> learnerScope = src; backTo = 4; rulesPage = 2 } }
+    else if (rulesPage == 5) FullScreen("SMS senders", { rulesPage = 0 }, 16.dp) { SmsSendersPage(toast, { src -> learnerScope = src; backTo = 5; rulesPage = 2 }, onPickSms) }
     else FullScreen("Settings", onClose) {
         NotifAccessRow(toast, onOpen = { rulesPage = 4 })
         SourceNavRow("SMS senders", "Which bank senders the app may read, and the cards their messages belong to.", { rulesPage = 5 })

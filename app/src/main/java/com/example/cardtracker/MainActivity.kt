@@ -253,6 +253,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var showTrash by remember { mutableStateOf(false) }
     var showHomeArchive by remember { mutableStateOf(false) }
     var showAllExpenses by remember { mutableStateOf(false) }
+    var settingsDeep by remember { mutableStateOf(false) }
     var showMarked by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var showCal by remember { mutableStateOf(false) }
@@ -267,7 +268,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     val sumCredit = rememberSum()
     val sumDebit = rememberSum()
     val sumCash = rememberSum()
+    val sumHistory = rememberSum()
     var syncPrompt by remember { mutableStateOf<Pair<Expense, List<RecurringSync.Candidate>>?>(null) }
+    androidx.compose.runtime.LaunchedEffect(showAllExpenses) { if (!showAllExpenses) sumHistory.clear() }
     androidx.compose.runtime.LaunchedEffect(tab, cardsMode) {
         sumHome.clear(); sumCredit.clear(); sumDebit.clear(); sumCash.clear()
         // Leaving the Invest segment closes its archive and trash views.
@@ -548,7 +551,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = 92.dp)) },
+        snackbarHost = { SnackbarHost(snackbar, modifier = Modifier.padding(bottom = if (showTrash || showHomeArchive || showAllExpenses || showArchive || showCal || showInvestArchive || showInvestTrash || settingsDeep) 12.dp else 92.dp)) },
         floatingActionButton = {
             // Lift the add-card button above the running sum bar when one is showing.
             if (tab == 1 && !showCal && !showArchive && (cardsMode == 0 || cardsMode == 1)) ExtendedFloatingActionButton(modifier = Modifier.padding(bottom = if (activeSum != null && activeSum.picked.isNotEmpty()) 142.dp else 92.dp), onClick = {
@@ -624,7 +627,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         archiveLines, onBack = { showArchive = false }
                     )
                     14 -> AllExpensesPage(
-                        allExpenseRows, typeColors,
+                        allExpenseRows, typeColors, sumHistory,
                         onMarkColorsChanged = { markColors = Prefs.markColors(ctx) },
                         onOpen = { t ->
                             val e = t.expense
@@ -707,6 +710,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     )
                     else -> SettingsDialog(
                         onClose = {},
+                        onDepthChanged = { settingsDeep = it },
                         onBudgetSaved = { budget = Prefs.budget(ctx) },
                         onExport = {
                             MainActivity.suppress = true
@@ -741,7 +745,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     }
                 }
             },
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (showInvestArchive || showInvestTrash) 16.dp else 100.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if ((!hasSms || !hasNotif) && (cardsMode == 0 || cardsMode == 1)) {
@@ -906,7 +910,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     // Switching tabs closes the trash and archive pages, so a page opened on one tab never reappears on another.
-    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false; showHomeArchive = false; showAllExpenses = false }, activeSum)
+    // A page that opens over a tab covers the bar the way the Marked page does, so the bar is not drawn at all.
+    val pageOpen = showTrash || showHomeArchive || showAllExpenses || showArchive || showCal ||
+        showInvestArchive || showInvestTrash || settingsDeep
+    if (!pageOpen) BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false; showHomeArchive = false; showAllExpenses = false }, activeSum)
     }
 
     payTarget?.let { s ->
