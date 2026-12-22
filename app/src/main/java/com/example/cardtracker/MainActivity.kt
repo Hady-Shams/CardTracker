@@ -804,7 +804,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditDeposit = { d -> debitCards.firstOrNull { it.id == d.cardId }?.let { depositTarget = it to d } },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank, sum = sumDebit,
                     headerModeOf = { hdrModeOf("D:" + it) }, headerCustomOf = { hdrCustomOf("D:" + it) },
-                    onHeaderColor = { hdrTarget = "D:" + it.id }, onMove = { id, d -> vm.moveDebitCard(id, d) }, onGroupArchived = groupArchiveUndo
+                    onHeaderColor = { hdrTarget = "D:" + it.id }, onMove = { id, d -> vm.moveDebitCard(id, d) }, onGroupArchived = groupArchiveUndo,
+                    markColors = markColors
                 )
             }
             if (cardsMode == 2) item(key = "cashpage") {
@@ -818,7 +819,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     onEditTransfer = { t -> transferTarget = Triple(t, null, if (t.fromRef == "EXT") 1 else if (t.toRef == "EXT") 2 else 0) },
                     sortNewest = sortNewest, onToggleSort = ::toggleSort, onLineAction = lineAction, onRank = lineRank, sum = sumCash,
                     headerMode = hdrModeOf("CASH"), headerCustom = hdrCustomOf("CASH"),
-                    onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo
+                    onHeaderColor = { hdrTarget = "CASH" }, onGroupArchived = groupArchiveUndo,
+                    markColors = markColors
                 )
             }
             if (cardsMode == 3 && showInvestTrash) item(key = "investtrash") {
@@ -897,6 +899,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 CreditTransactionsCard(
                     s = s, today = today,
                     onFlagPurchase = { markPurchase(it) },
+                    markColors = markColors,
                     onHeaderColor = { hdrTarget = "C:" + s.card.id },
                     accent = when (hdrModeOf("C:" + s.card.id)) { 1 -> null; 2 -> Color(hdrCustomOf("C:" + s.card.id)); else -> s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]) },
                     onArchiveGroup = { ps ->
@@ -1271,6 +1274,7 @@ fun CreditTransactionsCard(
     onTrashPurchase: (Purchase) -> Unit,
     onSavePurchases: (List<Purchase>) -> Unit,
     onFlagPurchase: (Purchase) -> Unit = { p -> onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
+    markColors: Map<String, Int> = emptyMap(),
     onUnpay: () -> Unit,
     onResetOwed: () -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null
@@ -1381,7 +1385,8 @@ fun CreditTransactionsCard(
                                 es.filter { it.p.id == pu.id }.forEach { e ->
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
                                         onFlag = { onFlagPurchase(e.p) },
-                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum,
+                                        markColor = Color(markColors["P" + e.p.id] ?: MARK_RED))
                                 }
                             }
                         }
@@ -1413,7 +1418,8 @@ fun CreditTransactionsCard(
                                 key("paid", e.p.id, e.k) {
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
                                         onFlag = { onFlagPurchase(e.p) },
-                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
+                                        onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum,
+                                        markColor = Color(markColors["P" + e.p.id] ?: MARK_RED))
                                 }
                             }
                         }
@@ -1455,7 +1461,7 @@ fun CreditTransactionsCard(
 @Composable
 fun PurchaseRow(
     e: Calculator.Entry, onEdit: (Purchase) -> Unit, onTrash: (Purchase) -> Unit,
-    onFlag: () -> Unit, onArchive: () -> Unit, sum: SumState? = null
+    onFlag: () -> Unit, onArchive: () -> Unit, sum: SumState? = null, markColor: Color = FLAG_RED
 ) {
     val p = e.p
     run {
@@ -1467,13 +1473,13 @@ fun PurchaseRow(
             ) {
                 Row(
                     Modifier.weight(1f).alpha(if (e.paid) 0.6f else 1f)
-                        .background(if (p.flagged) FLAG_RED.copy(alpha = 0.14f) else Color.Transparent)
+                        .background(if (p.flagged) markColor.copy(alpha = 0.14f) else Color.Transparent)
                         .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (p.flagged) {
-                        Box(Modifier.width(5.dp).height(28.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)))
+                        Box(Modifier.width(5.dp).height(28.dp).background(markColor, androidx.compose.foundation.shape.RoundedCornerShape(3.dp)))
                         androidx.compose.foundation.layout.Spacer(Modifier.width(10.dp))
                     } else androidx.compose.foundation.layout.Spacer(Modifier.width(15.dp))
                     Column(Modifier.weight(1f)) {
