@@ -62,7 +62,6 @@ fun TypeChips(
 ) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var paletteFor by remember { mutableStateOf<String?>(null) }
-    var wheelFor by remember { mutableStateOf<String?>(null) }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -84,19 +83,7 @@ fun TypeChips(
                 paletteFor = null
                 onColorsChanged()
             },
-            onWheel = { paletteFor = null; wheelFor = t },
             onDismiss = { paletteFor = null }
-        )
-    }
-    wheelFor?.let { t ->
-        FreeColourDialog(
-            initial = typeColorOf(colors, t),
-            onPick = { c ->
-                Prefs.setTypeColor(ctx, t, c.toArgb())
-                wheelFor = null
-                onColorsChanged()
-            },
-            onDismiss = { wheelFor = null }
         )
     }
 }
@@ -126,38 +113,64 @@ private fun TypeChip(
     }
 }
 
-/** The same seven colours and wheel as a mark, but stored per transaction type. */
+/** The same palette and wheel as a mark, but stored per transaction type. */
 @Composable
 private fun TypeColourDialog(
-    type: String, current: Int, onPick: (Int) -> Unit, onWheel: () -> Unit, onDismiss: () -> Unit
+    type: String, current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val title = when (type) { "CREDIT" -> "Credit colour"; "DEBIT" -> "Debit colour"; else -> "Cash colour" }
     val cur = current.takeIf { it != 0 } ?: typeColorOf(emptyMap(), type).toArgb()
+    var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
+    var editSlot by remember { mutableStateOf<Int?>(null) }
+    var wheel by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MARK_PALETTE.take(4).forEach { c -> MarkSwatch(c, cur == c) { onPick(c) } }
+                    slots.take(4).forEachIndexed { i, c -> MarkSwatch(c, cur == c, { onPick(c) }, { editSlot = i }) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MARK_PALETTE.drop(4).forEach { c -> MarkSwatch(c, cur == c) { onPick(c) } }
+                    slots.drop(4).forEachIndexed { j, c -> MarkSwatch(c, cur == c, { onPick(c) }, { editSlot = j + 4 }) }
                     Box(
                         Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
                             .background(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS))
-                            .clickable { onWheel() },
+                            .clickable { wheel = true },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (current != 0 && !MARK_PALETTE.contains(current)) {
+                        if (current != 0 && !slots.contains(current)) {
                             Box(Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(current)))
                         }
                     }
                 }
+                Text(
+                    "Long press a colour to change it.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
+    val slot = editSlot
+    if (slot != null) {
+        ColourSheet(
+            initial = slots.getOrElse(slot) { MARK_RED },
+            onPick = { c ->
+                val next = slots.toMutableList()
+                if (slot in next.indices) next[slot] = c
+                Prefs.setMarkPalette(ctx, next)
+                slots = next
+                editSlot = null
+            },
+            onDismiss = { editSlot = null }
+        )
+    }
+    if (wheel) {
+        ColourSheet(initial = cur, onPick = { c -> onPick(c); wheel = false }, onDismiss = { wheel = false })
+    }
 }
 
 /** Everything archived, all three types in one page, with a search and a type filter. */

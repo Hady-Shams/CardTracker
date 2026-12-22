@@ -683,7 +683,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
                 Field("SMS sender (as in your messages)", sender) { sender = it }
                 if (initial == null || onSaveBalance != null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
                 Text("Color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ColorPicker(color, { color = it })
+                ColourField(color) { color = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); Switch(auto, { auto = it })
                 }
@@ -797,77 +797,6 @@ fun DepositDialog(card: DebitCard, initial: DebitDeposit?, onDismiss: () -> Unit
 }
 
 /** A slider whose track shows the colors it picks: rainbow for hue, white-to-color for saturation, black-to-color for brightness. */
-@Composable
-private fun ColorSlider(value: Float, colors: List<Color>, onChange: (Float) -> Unit) {
-    var w by remember { mutableStateOf(0f) }
-    val thumbPx = with(LocalDensity.current) { 18.dp.toPx() }
-    Box(
-        Modifier.fillMaxWidth().height(26.dp).onSizeChanged { w = it.width.toFloat() }
-            .pointerInput(Unit) {
-                detectTapGestures { p -> if (w > 0) onChange((p.x / w).coerceIn(0f, 1f)) }
-            }
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures { change, _ ->
-                    change.consume()
-                    if (w > 0) onChange((change.position.x / w).coerceIn(0f, 1f))
-                }
-            },
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Box(
-            Modifier.fillMaxWidth().height(12.dp)
-                .background(Brush.horizontalGradient(colors), RoundedCornerShape(6.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp))
-        )
-        if (w > 0) {
-            val x = with(LocalDensity.current) { ((w - thumbPx) * value.coerceIn(0f, 1f)).toDp() }
-            Box(Modifier.offset(x = x).size(18.dp).background(Color.White, CircleShape).border(2.dp, Color(0xFF9A9AA5), CircleShape))
-        }
-    }
-}
-
-/** Free color choice: preview, hex box, hue / saturation / brightness sliders and a few quick colors. */
-@Composable
-fun ColorPicker(color: Int, onChange: (Int) -> Unit) {
-    val hsv = remember(color) { FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) } }
-    var hex by remember(color) { mutableStateOf(String.format("%06X", color and 0xFFFFFF)) }
-    fun push(h: Float, s: Float, v: Float) = onChange(android.graphics.Color.HSVToColor(floatArrayOf(h, s, v)) or (0xFF shl 24))
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(40.dp).background(Color(color), RoundedCornerShape(20.dp)))
-            androidx.compose.material3.OutlinedTextField(
-                value = hex, onValueChange = { t ->
-                    val h = t.uppercase().filter { it in "0123456789ABCDEF" }.take(6)
-                    hex = h
-                    if (h.length == 6) onChange(h.toInt(16) or (0xFF shl 24))
-                },
-                label = { Text("Hex") }, prefix = { Text("#") }, singleLine = true, modifier = Modifier.weight(1f)
-            )
-        }
-        val hueColors = remember { (0..360 step 30).map { Color(android.graphics.Color.HSVToColor(floatArrayOf(it.toFloat(), 1f, 1f))) } }
-        val satColors = remember(hsv[0]) {
-            listOf(
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 0f, 1f))),
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)))
-            )
-        }
-        val briColors = remember(hsv[0], hsv[1]) {
-            listOf(
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 0f))),
-                Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0], hsv[1], 1f)))
-            )
-        }
-        Text("Hue", style = MaterialTheme.typography.labelSmall)
-        ColorSlider(hsv[0] / 360f, hueColors) { push(it * 360f, hsv[1].coerceAtLeast(0.05f), hsv[2].coerceAtLeast(0.2f)) }
-        Text("Saturation", style = MaterialTheme.typography.labelSmall)
-        ColorSlider(hsv[1], satColors) { push(hsv[0], it, hsv[2]) }
-        Text("Brightness", style = MaterialTheme.typography.labelSmall)
-        ColorSlider(hsv[2], briColors) { push(hsv[0], hsv[1], it) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DEBIT_COLORS.forEach { c -> Box(Modifier.size(26.dp).background(Color(c), RoundedCornerShape(13.dp)).clickable { onChange(c) }) }
-        }
-    }
-}
 
 @Composable
 fun HeaderPill(text: String, filled: Boolean, onClick: () -> Unit) {

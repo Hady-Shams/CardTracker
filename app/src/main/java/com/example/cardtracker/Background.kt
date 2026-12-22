@@ -41,6 +41,14 @@ object Prefs {
     /** Colour per transaction type, keyed CREDIT, DEBIT or CASH. 0 means the built-in colour. */
     fun typeColor(c: Context, type: String): Int = p(c).getInt("typecolor:" + type, 0)
     fun setTypeColor(c: Context, type: String, color: Int) = p(c).edit().putInt("typecolor:" + type, color).apply()
+    /** The seven editable palette slots, in order. Stored as one comma-joined string. */
+    fun markPalette(c: Context): List<Int> {
+        val raw = p(c).getString("markPalette", null) ?: return DEFAULT_MARK_PALETTE
+        val list = raw.split(",").mapNotNull { it.trim().toLongOrNull()?.toInt() }
+        return if (list.size == DEFAULT_MARK_PALETTE.size) list else DEFAULT_MARK_PALETTE
+    }
+    fun setMarkPalette(c: Context, slots: List<Int>) =
+        p(c).edit().putString("markPalette", slots.joinToString(",")).apply()
     fun typeColors(c: Context): Map<String, Int> = p(c).all.entries
         .filter { it.key.startsWith("typecolor:") }
         .mapNotNull { e -> (e.value as? Int)?.let { e.key.removePrefix("typecolor:") to it } }

@@ -11,6 +11,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,8 +72,8 @@ import java.time.YearMonth
 val CAT_COLORS = listOf(Color(0xFFF26B3A), Color(0xFF5B6CFF), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFFB39DDB), Color(0xFFE91E63), Color(0xFF26A69A), Color(0xFF8D6E63))
 val FLAG_RED = Color(0xFFE53935)
 
-/** The seven fixed mark colours. The eighth slot in the picker is the colour wheel. */
-val MARK_PALETTE = listOf(
+/** The seven palette slots every install starts with. They are editable now, see Prefs.markPalette. */
+val DEFAULT_MARK_PALETTE = listOf(
     0xFFE53935.toInt(), 0xFFF26B3A.toInt(), 0xFFF7B731.toInt(), 0xFF4CC9A0.toInt(),
     0xFF2BC4C4.toInt(), 0xFF5B6CFF.toInt(), 0xFFA06CFF.toInt()
 )
@@ -757,74 +758,18 @@ fun MarkedPage(
     )
 }
 
-/** One fixed colour in the picker, ringed when it is the item's colour. */
+/** One palette colour, ringed when it is the item's colour. Long press edits that slot. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit) {
+fun MarkSwatch(color: Int, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
     Box(
         Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
             .background(if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent)
-            .clickable { onClick() },
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         contentAlignment = Alignment.Center
     ) {
         Box(Modifier.size(if (selected) 32.dp else 38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(color)))
     }
-}
-
-/** Hue and brightness wheel for a free mark colour. */
-@Composable
-fun FreeColourDialog(initial: Color, onPick: (Color) -> Unit, onDismiss: () -> Unit) {
-    val hsv = remember { FloatArray(3).also { android.graphics.Color.colorToHSV(initial.toArgb(), it) } }
-    var hue by remember { mutableStateOf(hsv[0]) }
-    var sat by remember { mutableStateOf(hsv[1]) }
-    var bright by remember { mutableStateOf(hsv[2].coerceIn(0.15f, 1f)) }
-    val picked = Color.hsv(hue, sat, bright)
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Custom colour") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Canvas(
-                    Modifier.size(220.dp).pointerInput(Unit) {
-                        fun take(x: Float, y: Float) {
-                            val cx = size.width / 2f
-                            val cy = size.height / 2f
-                            val dx = x - cx
-                            val dy = y - cy
-                            val maxR = size.width / 2f
-                            sat = (kotlin.math.hypot(dx, dy) / maxR).coerceIn(0f, 1f)
-                            hue = ((Math.toDegrees(kotlin.math.atan2(dy, dx).toDouble()) + 360.0) % 360.0).toFloat()
-                        }
-                        detectDragGestures(
-                            onDragStart = { take(it.x, it.y) },
-                            onDrag = { change, _ -> change.consume(); take(change.position.x, change.position.y) }
-                        )
-                    }
-                ) {
-                    val rad = size.minDimension / 2f
-                    drawCircle(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS), radius = rad, center = center)
-                    drawCircle(
-                        androidx.compose.ui.graphics.Brush.radialGradient(listOf(Color.White, Color.White.copy(alpha = 0f)), center = center, radius = rad),
-                        radius = rad, center = center
-                    )
-                    if (bright < 1f) drawCircle(Color.Black.copy(alpha = 1f - bright), radius = rad, center = center)
-                    val a = Math.toRadians(hue.toDouble())
-                    val rr = sat * rad
-                    drawCircle(
-                        Color.White, radius = 9.dp.toPx(),
-                        center = Offset(center.x + (kotlin.math.cos(a) * rr).toFloat(), center.y + (kotlin.math.sin(a) * rr).toFloat()),
-                        style = Stroke(width = 3.dp.toPx())
-                    )
-                }
-                androidx.compose.material3.Slider(value = bright, onValueChange = { bright = it }, valueRange = 0.15f..1f)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(picked))
-                    Text("Drag to pick", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { onPick(picked) }) { Text("Done") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
 }
 
 /** One marked row: the item, its detail line, and the two ways off the list. */

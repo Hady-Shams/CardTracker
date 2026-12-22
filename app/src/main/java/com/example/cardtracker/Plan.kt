@@ -162,7 +162,7 @@ private fun ColorPickDialog(current: Int?, onPick: (Int) -> Unit, onDefault: () 
                     )
                     Text("Any colour", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (wheel) ColorPicker(current ?: CAT_COLORS[0].toArgb()) { onPick(it) }
+                if (wheel) ColourField(current ?: CAT_COLORS[0].toArgb()) { onPick(it) }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },

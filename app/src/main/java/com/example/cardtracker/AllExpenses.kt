@@ -212,41 +212,60 @@ fun histMarked(t: Tx): Boolean = t.purchase?.flagged == true || t.expense?.flagg
 @Composable
 fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String, Int) -> Unit, onDismiss: () -> Unit) {
     if (rowKey == null) return
+    val ctx = LocalContext.current
+    var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
+    var editSlot by remember(rowKey) { mutableStateOf<Int?>(null) }
     var wheel by remember(rowKey) { mutableStateOf(false) }
     val cur = colors[rowKey] ?: MARK_RED
-    if (wheel) {
-        FreeColourDialog(
-            initial = Color(cur),
-            onPick = { c -> onPick(rowKey, c.toArgb()) },
-            onDismiss = { wheel = false }
-        )
-    } else {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text("Mark colour") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MARK_PALETTE.take(4).forEach { c -> MarkSwatch(c, cur == c) { onPick(rowKey, c) } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MARK_PALETTE.drop(4).forEach { c -> MarkSwatch(c, cur == c) { onPick(rowKey, c) } }
-                        // Eighth slot: the wheel, which opens the free picker.
-                        Box(
-                            Modifier.size(42.dp).clip(CircleShape)
-                                .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
-                                .clickable { wheel = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!MARK_PALETTE.contains(cur)) {
-                                Box(Modifier.size(18.dp).clip(CircleShape).background(Color(cur)))
-                            }
-                        }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mark colour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    slots.take(4).forEachIndexed { i, c ->
+                        MarkSwatch(c, cur == c, { onPick(rowKey, c) }, { editSlot = i })
                     }
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    slots.drop(4).forEachIndexed { j, c ->
+                        MarkSwatch(c, cur == c, { onPick(rowKey, c) }, { editSlot = j + 4 })
+                    }
+                    // Eighth slot: the wheel, which opens the sheet on this row's colour.
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape)
+                            .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
+                            .clickable { wheel = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!slots.contains(cur)) Box(Modifier.size(18.dp).clip(CircleShape).background(Color(cur)))
+                    }
+                }
+                Text(
+                    "Long press a colour to change it.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+    val slot = editSlot
+    if (slot != null) {
+        ColourSheet(
+            initial = slots.getOrElse(slot) { MARK_RED },
+            onPick = { c ->
+                val next = slots.toMutableList()
+                if (slot in next.indices) next[slot] = c
+                Prefs.setMarkPalette(ctx, next)
+                slots = next
+                editSlot = null
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+            onDismiss = { editSlot = null }
         )
+    }
+    if (wheel) {
+        ColourSheet(initial = cur, onPick = { c -> onPick(rowKey, c); wheel = false }, onDismiss = { wheel = false })
     }
 }
 
@@ -276,6 +295,7 @@ fun AllExpensesPage(
     var type by remember { mutableStateOf("ALL") }
     var markedOn by remember { mutableStateOf(false) }
     var markColour by remember { mutableStateOf<Int?>(null) }
+    var archivedOnly by remember { mutableStateOf(false) }
     var typeOpen by remember { mutableStateOf(false) }
     var markedOpen by remember { mutableStateOf(false) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
@@ -289,7 +309,7 @@ fun AllExpensesPage(
     val shown = txs.filter { t ->
         val colourOk = !markedOn ||
             (histMarked(t) && (markColour == null || (markColors[histKey(t)] ?: MARK_RED) == markColour))
-        (type == "ALL" || t.type == type) && colourOk && (
+        (type == "ALL" || t.type == type) && colourOk && (!archivedOnly || t.isArchived()) && (
             s.isEmpty() || t.title.lowercase().contains(s) || t.category.lowercase().contains(s) ||
                 historyFilterLabel(t.type).lowercase().contains(s) || t.date.contains(s) ||
                 money(t.amount).contains(s)
@@ -307,7 +327,7 @@ fun AllExpensesPage(
                     BackArrowIcon(MaterialTheme.colorScheme.onSurface)
                 }
                 Text(
-                    "All expenses", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                    "All Expenses", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                     maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp)
                 )
                 EyeButton()
@@ -319,13 +339,20 @@ fun AllExpensesPage(
                 trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
             )
 
-            // Type filter: its own row, folds only on its own chevron.
-            CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
-                FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true }
-            }) {
-                listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
-                    SelectablePill(historyFilterLabel(k), k == type) { type = k }
+            // Type filter on the left, folding only on its own chevron; the archived toggle stays
+            // pinned on the right in both states and is independent of the type.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
+                        Row { FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true } }
+                    }) {
+                        listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
+                            SelectablePill(historyFilterLabel(k), k == type) { type = k }
+                        }
+                    }
                 }
+                Spacer(Modifier.width(8.dp))
+                ArchivedPill(archivedOnly) { archivedOnly = !archivedOnly }
             }
 
             // Marked filter: its own row, the bookmark chip first, then one chip per mark colour in use.
@@ -470,6 +497,22 @@ private fun FilterPill(icon: @Composable () -> Unit, label: String, onClick: () 
     }
 }
 
+/** The archived toggle: same height, radius and padding as a type pill, no chevron. */
+@Composable
+private fun ArchivedPill(on: Boolean, onClick: () -> Unit) {
+    val fg = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.clip(RoundedCornerShape(22.dp))
+            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ArchiveIcon(fg, 13)
+        Spacer(Modifier.width(6.dp))
+        Text("Archived", style = MaterialTheme.typography.labelLarge, color = fg)
+    }
+}
+
 /** One type chip: All, Credit, Debit or Cash. */
 @Composable
 private fun SelectablePill(label: String, selected: Boolean, onClick: () -> Unit) {
@@ -527,11 +570,17 @@ private fun HistoryRow(
                         }
                     }
                 }
-                Text(
-                    historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date) + (if (t.isArchived()) " \u00B7 Archived" else ""),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date),
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    if (t.isArchived()) {
+                        Spacer(Modifier.width(5.dp))
+                        ArchiveIcon(MaterialTheme.colorScheme.onSurfaceVariant, 12)
+                    }
+                }
             }
             Spacer(Modifier.width(8.dp))
             SumAmount(amt(t.amount), histKey(t), sum, t.amount, MaterialTheme.colorScheme.onSurface)

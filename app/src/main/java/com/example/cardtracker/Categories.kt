@@ -162,7 +162,7 @@ fun CategoriesScreen(
                                         ).clickable { wheel = !wheel }
                                     )
                                 }
-                                if (wheel) ColorPicker(catColor(ctx, c, cats).toArgb()) { col ->
+                                if (wheel) ColourField(catColor(ctx, c, cats).toArgb()) { col ->
                                     Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col)); rev++
                                 }
                             }
