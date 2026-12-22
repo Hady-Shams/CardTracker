@@ -637,7 +637,6 @@ fun MarkedPage(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var colors by remember { mutableStateOf(Prefs.markColors(ctx)) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
-    var wheelFor by remember { mutableStateOf<String?>(null) }
     var onlyColor by remember { mutableStateOf<Int?>(null) }
     var onlyType by remember { mutableStateOf("ALL") }
     var q by remember { mutableStateOf("") }
@@ -749,53 +748,17 @@ fun MarkedPage(
             }
         }
     }
-    paletteFor?.let { k ->
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { paletteFor = null },
-            title = { Text("Mark colour") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val cur = colors[k] ?: MARK_RED
-                    fun pick(c: Int) {
-                        Prefs.setMarkColor(ctx, k, c)
-                        colors = Prefs.markColors(ctx)
-                        paletteFor = null
-                        onColorsChanged()
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MARK_PALETTE.take(4).forEach { c -> MarkSwatch(c, cur == c) { pick(c) } }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MARK_PALETTE.drop(4).forEach { c -> MarkSwatch(c, cur == c) { pick(c) } }
-                        // Eighth slot: the wheel, which opens the free picker.
-                        Box(
-                            Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS))
-                                .clickable { wheelFor = k; paletteFor = null },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (!MARK_PALETTE.contains(cur)) {
-                                Box(Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(cur)))
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { paletteFor = null }) { Text("Close") } }
-        )
-    }
-    wheelFor?.let { k ->
-        FreeColourDialog(
-            initial = Color(colors[k] ?: MARK_RED),
-            onPick = { c ->
-                Prefs.setMarkColor(ctx, k, c.toArgb())
-                colors = Prefs.markColors(ctx)
-                wheelFor = null
-                onColorsChanged()
-            },
-            onDismiss = { wheelFor = null }
-        )
-    }
+    MarkColourEditor(
+        rowKey = paletteFor,
+        colors = colors,
+        onPick = { k, c ->
+            Prefs.setMarkColor(ctx, k, c)
+            colors = Prefs.markColors(ctx)
+            paletteFor = null
+            onColorsChanged()
+        },
+        onDismiss = { paletteFor = null }
+    )
 }
 
 /** One fixed colour in the picker, ringed when it is the item's colour. */

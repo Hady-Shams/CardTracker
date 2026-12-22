@@ -389,9 +389,13 @@ fun ArchiveHeader(title: String, onBack: () -> Unit) {
     }
 }
 
-/** One bar of the archive tree: a year at full width, a month inset to the axis its cards sit on. */
+/**
+ * One bar of the archive tree: a year at full width, a month inset to the axis its cards sit on.
+ * [trailing] is an optional figure drawn at the right end, used by the History page for the month
+ * total; every other caller leaves it empty and looks exactly as before.
+ */
 @Composable
-fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
+fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.compose.ui.unit.Dp, endInset: androidx.compose.ui.unit.Dp, trailing: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = startInset, end = endInset)
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(12.dp))
@@ -402,6 +406,10 @@ fun ArchiveBar(open: Boolean, title: String, count: Int, startInset: androidx.co
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(8.dp))
         Text("($count)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!trailing.isNullOrEmpty()) {
+            Spacer(Modifier.weight(1f))
+            Text(trailing, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 

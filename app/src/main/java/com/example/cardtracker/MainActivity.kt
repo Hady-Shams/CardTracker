@@ -624,7 +624,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         archiveLines, onBack = { showArchive = false }
                     )
                     14 -> AllExpensesPage(
-                        allExpenseRows, typeColors, markColors,
+                        allExpenseRows, typeColors,
+                        onMarkColorsChanged = { markColors = Prefs.markColors(ctx) },
                         onOpen = { t ->
                             val e = t.expense
                             val p = t.purchase
