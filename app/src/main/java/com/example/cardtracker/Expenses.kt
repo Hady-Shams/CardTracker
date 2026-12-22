@@ -544,10 +544,6 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                             }, modifier = Modifier.fillMaxWidth()) { Text("Scan receipt (auto-fill from photo)") }
                             scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Mark this expense (red)")
-                            Switch(flagged, { flagged = it })
-                        }
                         if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
                         if (initial != null) {
                             HorizontalDivider()

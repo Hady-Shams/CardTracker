@@ -301,6 +301,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     }
     var budget by remember { mutableStateOf(Prefs.budget(ctx)) }
     var markColors by remember { mutableStateOf(Prefs.markColors(ctx)) }
+    // The row whose mark colour is being picked, right after a swipe marked it.
+    var markPaletteFor by remember { mutableStateOf<String?>(null) }
     var typeColors by remember { mutableStateOf(Prefs.typeColors(ctx)) }
     var pendingRestore by remember { mutableStateOf<Uri?>(null) }
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -329,13 +331,25 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         message?.let { snackbar.showSnackbar(it); vm.message.value = null }
     }
 
+    // Marking a row by swiping right opens the mark colour palette straight away. Closing it keeps
+    // the default red, which is what a new mark has anyway.
+    fun markPurchase(p: Purchase) {
+        val on = !p.flagged
+        vm.savePurchases(listOf(p.copy(flagged = on)))
+        if (on) markPaletteFor = "P" + p.id
+    }
+    fun markExpenseRow(e: Expense) {
+        val on = !e.flagged
+        vm.flagExpense(e)
+        if (on) markPaletteFor = "E" + e.id
+    }
     val lineAction: (Char, Int, String) -> Unit = { kind, id, action ->
         when (kind) {
             'E' -> expenses.firstOrNull { it.id == id }?.let { e ->
                 when (action) {
                     "archive" -> vm.saveExpense(e.copy(archived = !e.archived))
                     "trash" -> vm.trashExpense(e)
-                    "flag" -> vm.flagExpense(e)
+                    "flag" -> markExpenseRow(e)
                 }
             }
             'D' -> deposits.firstOrNull { it.id == id }?.let { d ->
@@ -354,7 +368,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 when (action) {
                     "archive" -> vm.savePurchases(listOf(p.copy(archived = !p.archived)))
                     "trash" -> vm.trashPurchase(p)
-                    "flag" -> vm.savePurchases(listOf(p.copy(flagged = !p.flagged)))
+                    "flag" -> markPurchase(p)
                 }
             }
         }
@@ -660,7 +674,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 if (r == SnackbarResult.ActionPerformed) vm.restorePurchase(p)
                             }
                         },
-                        onFlagPurchase = { vm.savePurchases(listOf(it.copy(flagged = !it.flagged))) },
+                        onFlagPurchase = { markPurchase(it) },
                         onTrashExpense = { e ->
                             vm.trashExpense(e)
                             scope.launch {
@@ -670,7 +684,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                                 if (r == SnackbarResult.ActionPerformed) vm.restoreExpense(e)
                             }
                         },
-                        onFlagExpense = { vm.flagExpense(it) },
+                        onFlagExpense = { markExpenseRow(it) },
                         onSetCategory = { p, e, c, learn -> vm.setItemCategory(p, e, c, learn) },
                         onAssignMerchant = { m, c -> vm.assignMerchantCategory(m, c) },
                         onRenameCategory = { o, n -> vm.renameCategory(o, n) },
@@ -882,6 +896,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                 val ci = creditSel.coerceIn(0, (summaries.size - 1).coerceAtLeast(0))
                 CreditTransactionsCard(
                     s = s, today = today,
+                    onFlagPurchase = { markPurchase(it) },
                     onHeaderColor = { hdrTarget = "C:" + s.card.id },
                     accent = when (hdrModeOf("C:" + s.card.id)) { 1 -> null; 2 -> Color(hdrCustomOf("C:" + s.card.id)); else -> s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[ci % CREDIT_GRADS.size]) },
                     onArchiveGroup = { ps ->
@@ -1209,6 +1224,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             } else null
         )
     }
+    MarkColourEditor(
+        rowKey = markPaletteFor,
+        colors = markColors,
+        onPick = { k, c ->
+            Prefs.setMarkColor(ctx, k, c)
+            markColors = Prefs.markColors(ctx)
+            markPaletteFor = null
+        },
+        onDismiss = { markPaletteFor = null }
+    )
     if (showMarked) {
         MarkedPage(
             marked = flaggedList, cards = cards,
@@ -1245,6 +1270,7 @@ fun CreditTransactionsCard(
     onEditPurchase: (Purchase) -> Unit,
     onTrashPurchase: (Purchase) -> Unit,
     onSavePurchases: (List<Purchase>) -> Unit,
+    onFlagPurchase: (Purchase) -> Unit = { p -> onSavePurchases(listOf(p.copy(flagged = !p.flagged))) },
     onUnpay: () -> Unit,
     onResetOwed: () -> Unit,
     sortNewest: Boolean = true, onToggleSort: () -> Unit = {}, sum: SumState? = null
@@ -1354,7 +1380,7 @@ fun CreditTransactionsCard(
                             Column(Modifier.onSizeChanged { if (it.height > 0) blockHeights[pu.id] = it.height.toFloat() }) {
                                 es.filter { it.p.id == pu.id }.forEach { e ->
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
-                                        onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
+                                        onFlag = { onFlagPurchase(e.p) },
                                         onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
                                 }
                             }
@@ -1386,7 +1412,7 @@ fun CreditTransactionsCard(
                             dated.forEach { e ->
                                 key("paid", e.p.id, e.k) {
                                     PurchaseRow(e, onEditPurchase, onTrashPurchase,
-                                        onFlag = { onSavePurchases(listOf(e.p.copy(flagged = !e.p.flagged))) },
+                                        onFlag = { onFlagPurchase(e.p) },
                                         onArchive = { onSavePurchases(listOf(e.p.copy(archived = true))) }, sum = sum)
                                 }
                             }
