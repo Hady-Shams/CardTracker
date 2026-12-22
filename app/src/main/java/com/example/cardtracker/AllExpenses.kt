@@ -328,7 +328,7 @@ private fun FilterRow(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("ALL", "DEBIT", "CASH", "CREDIT").forEach { k ->
+                    listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
                         Pill(historyFilterLabel(k), k == type) { onType(k) }
                     }
                 }
