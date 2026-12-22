@@ -528,6 +528,6 @@ private fun HistoryRow(
             )
         }
         Spacer(Modifier.width(8.dp))
-        Text("-EGP " + amt(t.amount), fontWeight = FontWeight.Bold)
+        Text(amt(t.amount), fontWeight = FontWeight.Bold)
     }
 }
