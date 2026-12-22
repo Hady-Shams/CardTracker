@@ -670,6 +670,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
     var sender by remember { mutableStateOf(initial?.smsSender ?: "") }
     var balance by remember { mutableStateOf(if (initial == null) "" else currentBalance?.let { num(it) } ?: "") }
     var color by remember { mutableStateOf(initial?.color ?: DEBIT_COLORS[0]) }
+    var colourOpen by remember { mutableStateOf(false) }
     var auto by remember { mutableStateOf(initial?.autoImport ?: true) }
     var dep by remember { mutableStateOf(initial?.depositsAdd ?: true) }
     var error by remember { mutableStateOf(false) }
@@ -683,7 +684,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
                 Field("SMS sender (as in your messages)", sender) { sender = it }
                 if (initial == null || onSaveBalance != null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
                 Text("Color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PaletteGrid(color) { color = it }
+                ColourDot(color) { colourOpen = true }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); Switch(auto, { auto = it })
                 }
@@ -709,6 +710,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+    if (colourOpen) PaletteDialog(color, onDismiss = { colourOpen = false }) { color = it; colourOpen = false }
 }
 
 @Composable

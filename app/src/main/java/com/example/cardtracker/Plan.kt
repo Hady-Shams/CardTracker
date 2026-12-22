@@ -136,13 +136,15 @@ private fun ratioColor(r: Double): Color = when { r >= 1.0 -> C_RED; r >= 0.8 ->
 /** Colour palette for a Plan row: the app's eight colours, a wheel for any colour, and Default to clear. */
 @Composable
 private fun ColorPickDialog(current: Int?, onPick: (Int) -> Unit, onDefault: () -> Unit, onDismiss: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Colour") },
-        text = { PaletteGrid(current ?: 0) { onPick(it) } },
+        text = { ColourDot(current ?: CAT_COLORS[0].toArgb()) { open = true } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = { TextButton(onClick = onDefault) { Text("Default") } }
     )
+    if (open) PaletteDialog(current ?: CAT_COLORS[0].toArgb(), onDismiss = { open = false }) { onPick(it); open = false }
 }
 
 @Composable

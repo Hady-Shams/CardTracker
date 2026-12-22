@@ -1128,7 +1128,11 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             Text(label)
                         }
                     }
-                    if (mode == 2) PaletteGrid(hdrCustomOf(key)) { Prefs.setHdrCustom(ctx, key, it); hdrVer++ }
+                    if (mode == 2) {
+                        var colourOpen by remember(key) { mutableStateOf(false) }
+                        ColourDot(hdrCustomOf(key)) { colourOpen = true }
+                        if (colourOpen) PaletteDialog(hdrCustomOf(key), onDismiss = { colourOpen = false }) { Prefs.setHdrCustom(ctx, key, it); hdrVer++; colourOpen = false }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { hdrTarget = null }) { Text("Done") } }
@@ -1643,6 +1647,7 @@ fun CardDialog(
     var limit by remember { mutableStateOf(initial?.creditLimit?.let { numText(it) } ?: "") }
     var auto by remember { mutableStateOf(initial?.autoImport ?: true) }
     var cardColor by remember { mutableStateOf(initial?.color) }
+    var cardColourOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
     var owedText by remember { mutableStateOf(summary?.let { numText(it.remaining) } ?: "") }
     var nextDue by remember { mutableStateOf(initial?.dueOverride ?: "") }
@@ -1667,7 +1672,8 @@ fun CardDialog(
                 }
                 DateField("Change only the next due date", nextDue, true) { nextDue = it }
                 Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PaletteGrid(cardColor ?: CREDIT_GRADS[0].toInt()) { cardColor = it }
+                ColourDot(cardColor ?: CREDIT_GRADS[0].toInt()) { cardColourOpen = true }
+                if (cardColourOpen) PaletteDialog(cardColor ?: CREDIT_GRADS[0].toInt(), onDismiss = { cardColourOpen = false }) { cardColor = it; cardColourOpen = false }
                 if (cardColor != null) TextButton(onClick = { cardColor = null }) { Text("Automatic color") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); androidx.compose.material3.Switch(auto, { auto = it })

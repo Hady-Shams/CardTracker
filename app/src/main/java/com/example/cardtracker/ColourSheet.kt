@@ -15,8 +15,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -201,36 +201,47 @@ private fun GradientSlider(label: String, value: Float, colors: List<Color>, onV
 }
 
 /**
- * The one colour chooser: two rows of four, the seven palette slots and the wheel in the eighth.
- * A short tap picks that colour for the thing being edited; a long press edits that slot for the
- * whole app; the wheel opens the sheet and its colour applies to the thing being edited.
+ * The one palette dialog. Two rows of four, the seven palette slots and the wheel in the eighth.
+ * A short tap picks that colour and closes; a long press edits that slot for the whole app; the
+ * wheel opens the sheet and its colour applies to the thing being edited.
  */
 @Composable
-fun PaletteGrid(current: Int, onPick: (Int) -> Unit) {
+fun PaletteDialog(current: Int, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val ctx = LocalContext.current
     var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
     var editSlot by remember { mutableStateOf<Int?>(null) }
     var wheel by remember { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            slots.take(4).forEachIndexed { i, c ->
-                MarkSwatch(c, current == c, { onPick(c) }, { editSlot = i })
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            slots.drop(4).forEachIndexed { j, c ->
-                MarkSwatch(c, current == c, { onPick(c) }, { editSlot = j + 4 })
-            }
-            Box(
-                Modifier.size(42.dp).clip(CircleShape)
-                    .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
-                    .clickable { wheel = true },
-                contentAlignment = Alignment.Center
-            ) {
-                if (!slots.contains(current)) Box(Modifier.size(18.dp).clip(CircleShape).background(Color(current)))
-            }
-        }
+    fun choose(c: Int) {
+        onPick(c)
+        onDismiss()
     }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Colour") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    slots.take(4).forEachIndexed { i, c ->
+                        MarkSwatch(c, current == c, { choose(c) }, { editSlot = i })
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    slots.drop(4).forEachIndexed { j, c ->
+                        MarkSwatch(c, current == c, { choose(c) }, { editSlot = j + 4 })
+                    }
+                    Box(
+                        Modifier.size(42.dp).clip(CircleShape)
+                            .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
+                            .clickable { wheel = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!slots.contains(current)) Box(Modifier.size(18.dp).clip(CircleShape).background(Color(current)))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
     val slot = editSlot
     if (slot != null) {
         ColourSheet(
@@ -246,6 +257,20 @@ fun PaletteGrid(current: Int, onPick: (Int) -> Unit) {
         )
     }
     if (wheel) {
-        ColourSheet(initial = current, onPick = { c -> onPick(c); wheel = false }, onDismiss = { wheel = false })
+        ColourSheet(
+            initial = current,
+            onPick = { c -> wheel = false; choose(c) },
+            onDismiss = { wheel = false }
+        )
     }
+}
+
+/** The one dot that stands for a colour; tapping it opens the palette dialog. */
+@Composable
+fun ColourDot(color: Int, sizeDp: Int = 28, onClick: () -> Unit) {
+    Box(
+        Modifier.size(sizeDp.dp).clip(CircleShape)
+            .background(Color(color or (0xFF shl 24)))
+            .clickable { onClick() }
+    )
 }

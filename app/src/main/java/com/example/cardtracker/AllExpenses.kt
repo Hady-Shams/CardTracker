@@ -213,12 +213,7 @@ fun histMarked(t: Tx): Boolean = t.purchase?.flagged == true || t.expense?.flagg
 fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String, Int) -> Unit, onDismiss: () -> Unit) {
     if (rowKey == null) return
     val cur = colors[rowKey] ?: MARK_RED
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Mark colour") },
-        text = { PaletteGrid(cur) { onPick(rowKey, it) } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
+    PaletteDialog(cur, onDismiss = onDismiss) { onPick(rowKey, it) }
 }
 
 /* ---------------------------------------------------------------------------------------------

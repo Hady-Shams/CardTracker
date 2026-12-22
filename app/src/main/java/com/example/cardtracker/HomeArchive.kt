@@ -118,14 +118,8 @@ private fun TypeChip(
 private fun TypeColourDialog(
     type: String, current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit
 ) {
-    val title = when (type) { "CREDIT" -> "Credit colour"; "DEBIT" -> "Debit colour"; else -> "Cash colour" }
     val cur = current.takeIf { it != 0 } ?: typeColorOf(emptyMap(), type).toArgb()
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { PaletteGrid(cur) { onPick(it) } },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
-    )
+    PaletteDialog(cur, onDismiss = onDismiss) { onPick(it) }
 }
 
 /** Everything archived, all three types in one page, with a search and a type filter. */

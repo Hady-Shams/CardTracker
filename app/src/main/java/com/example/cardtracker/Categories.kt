@@ -120,7 +120,7 @@ fun CategoriesScreen(
                         var picking by remember(c) { mutableStateOf(false) }
                         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(18.dp)).padding(12.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(24.dp).background(catColor(ctx, c, cats), RoundedCornerShape(12.dp)).clickable { picking = !picking })
+                                ColourDot(catColor(ctx, c, cats).toArgb(), 24) { picking = true }
                                 Column(Modifier.weight(1f).padding(horizontal = 12.dp).clickable { open = c; renameText = c }) {
                                     Text(c, fontWeight = FontWeight.SemiBold)
                                     Text("${counts[c]} items this month", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -146,7 +146,7 @@ fun CategoriesScreen(
                                 }
                             }
                             if (picking) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                PaletteGrid(catColor(ctx, c, cats).toArgb()) { col ->
+                                if (picking) PaletteDialog(catColor(ctx, c, cats).toArgb(), onDismiss = { picking = false }) { col ->
                                     Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col)); picking = false; rev++
                                 }
                             }
