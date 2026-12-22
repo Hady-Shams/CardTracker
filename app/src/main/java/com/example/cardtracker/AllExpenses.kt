@@ -263,9 +263,11 @@ fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String,
 fun AllExpensesPage(
     txs: List<Tx>,
     typeColors: Map<String, Int>,
+    markColors: Map<String, Int>,
     sum: SumState? = null,
     onMarkColorsChanged: () -> Unit,
     onOpen: (Tx) -> Unit,
+    onFlag: (Tx) -> Unit,
     onBack: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -276,18 +278,17 @@ fun AllExpensesPage(
     var markColour by remember { mutableStateOf<Int?>(null) }
     var typeOpen by remember { mutableStateOf(false) }
     var markedOpen by remember { mutableStateOf(false) }
-    var colors by remember { mutableStateOf(Prefs.markColors(ctx)) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
 
     val markedRows = txs.filter { histMarked(it) }
     val markedTotal = markedRows.size
-    val colourCounts = markedRows.groupBy { colors[histKey(it)] ?: MARK_RED }
+    val colourCounts = markedRows.groupBy { markColors[histKey(it)] ?: MARK_RED }
         .toList().sortedByDescending { it.second.size }
 
     val s = q.trim().lowercase()
     val shown = txs.filter { t ->
         val colourOk = !markedOn ||
-            (histMarked(t) && (markColour == null || (colors[histKey(t)] ?: MARK_RED) == markColour))
+            (histMarked(t) && (markColour == null || (markColors[histKey(t)] ?: MARK_RED) == markColour))
         (type == "ALL" || t.type == type) && colourOk && (
             s.isEmpty() || t.title.lowercase().contains(s) || t.category.lowercase().contains(s) ||
                 historyFilterLabel(t.type).lowercase().contains(s) || t.date.contains(s) ||
@@ -387,9 +388,10 @@ fun AllExpensesPage(
                                         t = t,
                                         dot = typeColorOf(typeColors, t.type),
                                         marked = histMarked(t),
-                                        markColor = Color(colors[histKey(t)] ?: MARK_RED),
+                                        markColor = Color(markColors[histKey(t)] ?: MARK_RED),
                                         onOpen = { onOpen(t) },
                                         onDot = { paletteFor = histKey(t) },
+                                    onFlag = { onFlag(t) },
                                         sum = sum,
                                         modifier = Modifier.padding(start = 10.dp, end = 8.dp)
                                     )
@@ -405,10 +407,9 @@ fun AllExpensesPage(
 
     MarkColourEditor(
         rowKey = paletteFor,
-        colors = colors,
+        colors = markColors,
         onPick = { k, c ->
             Prefs.setMarkColor(ctx, k, c)
-            colors = Prefs.markColors(ctx)
             paletteFor = null
             onMarkColorsChanged()
         },
@@ -503,37 +504,36 @@ private fun MarkChip(dot: Color?, count: Int, selected: Boolean, onClick: () -> 
 @Composable
 private fun HistoryRow(
     t: Tx, dot: Color, marked: Boolean, markColor: Color,
-    onOpen: () -> Unit, onDot: () -> Unit, sum: SumState? = null, modifier: Modifier = Modifier
+    onOpen: () -> Unit, onDot: () -> Unit, onFlag: () -> Unit, sum: SumState? = null, modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onOpen() }.padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.size(28.dp).background(dot.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(11.dp).background(dot, CircleShape))
-        }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (marked) {
-                    Spacer(Modifier.width(6.dp))
-                    // The mark's colour dot: tapping it opens the same palette the Marked page uses.
-                    Box(Modifier.size(22.dp).clickable { onDot() }, contentAlignment = Alignment.Center) {
-                        BookmarkIcon(markColor, 15)
+    // The same swipe the Home list uses: drag right to mark or unmark, tap the row to open it, and the
+    // amount keeps its own tap for the running sum. There is no trash gesture on this page.
+    Box(modifier) {
+        SwipeTxRow(flagged = marked, onClick = onOpen, onTrash = null, onFlag = onFlag, flagColor = markColor) {
+            Box(Modifier.size(28.dp).background(dot.copy(alpha = 0.22f), CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(11.dp).background(dot, CircleShape))
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        t.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (marked) {
+                        Spacer(Modifier.width(6.dp))
+                        // The mark's colour dot: tapping it opens the same palette the Marked page uses.
+                        Box(Modifier.size(22.dp).clickable { onDot() }, contentAlignment = Alignment.Center) {
+                            BookmarkIcon(markColor, 15)
+                        }
                     }
                 }
+                Text(
+                    historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            Text(
-                historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Spacer(Modifier.width(8.dp))
+            SumAmount(amt(t.amount), histKey(t), sum, t.amount, MaterialTheme.colorScheme.onSurface)
         }
-        Spacer(Modifier.width(8.dp))
-        SumAmount(amt(t.amount), histKey(t), sum, t.amount, MaterialTheme.colorScheme.onSurface)
     }
 }

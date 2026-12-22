@@ -924,7 +924,7 @@ fun MonthPickerDialog(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss
 
 /** A transaction row: drag right to mark, drag left to move to Trash (same as the Credit page). */
 @Composable
-fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFlag: () -> Unit, flagColor: Color = FLAG_RED, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: (() -> Unit)? = null, onFlag: () -> Unit, flagColor: Color = FLAG_RED, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     var off by remember { mutableStateOf(0f) }
     var w by remember { mutableStateOf(1) }
     val shape = RoundedCornerShape(16.dp)
@@ -948,11 +948,11 @@ fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: () -> Unit, onFla
                 .pointerInput(flagged) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (off < -w * 0.55f) onTrash() else if (off > w * 0.55f) onFlag()
+                            if (onTrash != null && off < -w * 0.55f) onTrash() else if (off > w * 0.55f) onFlag()
                             off = 0f
                         },
                         onDragCancel = { off = 0f },
-                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(-w * 0.9f, w * 0.9f) }
+                        onHorizontalDrag = { change, d -> change.consume(); off = (off + d).coerceIn(if (onTrash != null) -w * 0.9f else 0f, w * 0.9f) }
                     )
                 }
                 .background(if (flagged) flagColor.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainerHigh)

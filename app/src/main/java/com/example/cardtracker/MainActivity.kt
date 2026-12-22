@@ -641,13 +641,18 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         archiveLines, onBack = { showArchive = false }
                     )
                     14 -> AllExpensesPage(
-                        allExpenseRows, typeColors, sumHistory,
+                        allExpenseRows, typeColors, markColors, sumHistory,
                         onMarkColorsChanged = { markColors = Prefs.markColors(ctx) },
                         onOpen = { t ->
                             val e = t.expense
                             val p = t.purchase
                             if (e != null) expenseTarget = e to e.type
                             else if (p != null) cards.firstOrNull { it.id == p.cardId }?.let { c -> purchaseTarget = c to p }
+                        },
+                        onFlag = { t ->
+                            val e = t.expense
+                            val p = t.purchase
+                            if (e != null) markExpenseRow(e) else if (p != null) markPurchase(p)
                         },
                         onBack = { showAllExpenses = false }
                     )
