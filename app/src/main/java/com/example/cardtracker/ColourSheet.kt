@@ -136,7 +136,7 @@ fun ColourSheet(initial: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
                         prefix = { Text("#", color = MaterialTheme.colorScheme.onSurfaceVariant) },
                         singleLine = true,
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).height(56.dp)
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
