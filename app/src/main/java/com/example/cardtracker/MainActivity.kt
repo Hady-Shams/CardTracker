@@ -252,6 +252,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var purchaseTarget by remember { mutableStateOf<Pair<Card, Purchase?>?>(null) }
     var showTrash by remember { mutableStateOf(false) }
     var showHomeArchive by remember { mutableStateOf(false) }
+    var showAllExpenses by remember { mutableStateOf(false) }
     var showMarked by remember { mutableStateOf(false) }
     var tab by remember { mutableStateOf(0) }
     var showCal by remember { mutableStateOf(false) }
@@ -282,8 +283,9 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     // Back closes the page he opened (trash, archive, calendar) before it leaves the tab he is on.
-    androidx.activity.compose.BackHandler(enabled = tab != 0 || showTrash || showMarked || showHomeArchive) {
+    androidx.activity.compose.BackHandler(enabled = tab != 0 || showTrash || showMarked || showHomeArchive || showAllExpenses) {
         when {
+            showAllExpenses -> showAllExpenses = false
             showHomeArchive -> showHomeArchive = false
             showTrash -> showTrash = false
             showArchive -> showArchive = false
@@ -502,6 +504,13 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         tab == 1 && cardsMode == 2 -> sumCash
         else -> null
     }
+    // Every expense and credit purchase that is not archived, newest first: the History page's rows.
+    val allExpenseRows = (
+        purchases.filter { !it.archived }.map { p ->
+            Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
+        } + expenses.filter { !it.archived }.map { e ->
+            Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e)
+        }).sortedByDescending { it.date }
     SumBackHandler(activeSum ?: sumHome)
     Box(Modifier.fillMaxSize().imePadding()) {
     Scaffold(
@@ -548,13 +557,14 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
             }) { Text("+ Add card") }
         }
     ) { pad ->
-        if (tab != 1 || showCal || showArchive || showTrash || showHomeArchive) {
+        if (tab != 1 || showCal || showArchive || showTrash || showHomeArchive || showAllExpenses) {
             Box(Modifier.fillMaxSize().padding(pad)) {
                 // Home opens the same trash page, but titled plainly: it lists Credit, Debit and Cash together.
                 when (
                     if (tab == 1) (if (showTrash) 12 else if (showArchive) 11 else 10)
                     else if (showTrash) 12
                     else if (showHomeArchive) 13
+                    else if (showAllExpenses) 14
                     else tab
                 ) {
                     12 -> {
@@ -613,6 +623,16 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         when (cardsMode) { 0 -> "Credit archive"; 1 -> "Debit archive"; 2 -> "Cash archive"; else -> "Invest" },
                         archiveLines, onBack = { showArchive = false }
                     )
+                    14 -> AllExpensesPage(
+                        allExpenseRows, typeColors, markColors,
+                        onOpen = { t ->
+                            val e = t.expense
+                            val p = t.purchase
+                            if (e != null) expenseTarget = e to e.type
+                            else if (p != null) cards.firstOrNull { it.id == p.cardId }?.let { c -> purchaseTarget = c to p }
+                        },
+                        onBack = { showAllExpenses = false }
+                    )
                     0 -> ExpensesPage(
                         cards = cards, summaries = summaries, purchases = spendPurchases, allPurchases = purchases, expenses = expenses, budget = budget,
                         onAdd = { expenseTarget = null to it },
@@ -622,6 +642,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         trashCount = trash.size + expenseTrash.size, markedCount = flaggedList.size + flaggedExpenses.size,
                         onOpenTrash = { showTrash = true }, onOpenMarked = { showMarked = true },
                         onOpenArchived = { showHomeArchive = true },
+                        onOpenAllExpenses = { showAllExpenses = true },
                         archivedCount = archivedRows.size,
                         markColors = markColors,
                         typeColors = typeColors,
@@ -884,7 +905,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         }
     }
     // Switching tabs closes the trash and archive pages, so a page opened on one tab never reappears on another.
-    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false; showHomeArchive = false }, activeSum)
+    BottomBar(Modifier.align(Alignment.BottomCenter), tab, { i -> tab = i; if (i != 1) { showCal = false; showArchive = false }; showTrash = false; showHomeArchive = false; showAllExpenses = false }, activeSum)
     }
 
     payTarget?.let { s ->

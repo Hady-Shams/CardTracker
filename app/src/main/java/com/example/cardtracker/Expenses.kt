@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -134,6 +141,7 @@ fun ExpensesPage(
     onTypeColorsChanged: () -> Unit = {},
     onOpenArchived: () -> Unit = {},
     archivedCount: Int = 0,
+    onOpenAllExpenses: () -> Unit = {},
 ) {
     var showSafe by remember { mutableStateOf(false) }
     var showUpcoming by remember { mutableStateOf(false) }
@@ -449,7 +457,7 @@ fun ExpensesPage(
         androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
     if (showCats) CategoriesScreen(ym, purchases, expenses, onSetCategory, onAssignMerchant, onRenameCategory, onRemoveCategory) { showCats = false }
-    if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false })
+    if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false }, onHistory = { pickMonth = false; onOpenAllExpenses() })
 }
 
 @Composable
@@ -468,85 +476,108 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
     var rate by remember { mutableStateOf("1") }
     var scanMsg by remember { mutableStateOf<String?>(null) }
     val dlgCtx = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "New expense" else "Edit expense") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Field("Merchant name", merchant) { merchant = it }
-                Field("Amount", amount, KeyboardType.Decimal) { amount = it }
-                if (initial == null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(currency, { currency = it.uppercase().take(4) }, label = { Text("Currency") }, modifier = Modifier.weight(1f), singleLine = true)
-                        OutlinedTextField(rate, { rate = it }, label = { Text("Rate to EGP") }, modifier = Modifier.weight(1f), singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    }
-                    if (currency.trim().uppercase() != "EGP") Text("Saved in EGP: amount x rate. The original stays in the note.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (!lockType) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    FilterChip(type == "CASH", { type = "CASH" }, { Text("Cash") })
-                    FilterChip(type == "DEBIT", { type = "DEBIT" }, { Text("Debit") })
-                }
-                if (!lockType && type == "DEBIT" && debitCards.isNotEmpty()) {
-                    Text("Debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChip(debitCardId == null, { debitCardId = null }, { Text("None") })
-                        debitCards.forEach { c -> FilterChip(debitCardId == c.id, { debitCardId = c.id }, { Text(c.name + (c.last4?.let { " $it" } ?: "")) }) }
-                    }
-                }
-                DateField("Date", date, false) { date = it }
-                CategoryPicker(cat) { cat = it }
-                Field("Notes (optional)", note) { note = it }
-                PhotoField(photo) { photo = it }
-                if (initial == null) {
-                    OutlinedButton(onClick = {
-                        val ph = photo
-                        if (ph == null) scanMsg = "Add a receipt photo first, then scan it"
-                        else {
-                            scanMsg = "Reading the receipt..."
-                            ReceiptOcr.scanStoredPhoto(dlgCtx, ph) { a, m ->
-                                if (a != null) amount = fmt2(a)
-                                if (m != null && merchant.isBlank()) merchant = m
-                                scanMsg = if (a == null && m == null) "Could not read the receipt - type the details" else "Filled from the receipt - please check"
+
+    fun submit() {
+        val a = amount.toDoubleOrNull()
+        val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
+        if (a == null || a <= 0 || d == null) error = true
+        else {
+            val (egpAmt, suffix) = if (initial == null) Analytics.toEgp(a, currency, rate.toDoubleOrNull() ?: 1.0) else a to null
+            val finalNote = if (suffix != null) (note.trim() + " " + suffix).trim() else note.trim()
+            onSave(Expense(id = initial?.id ?: 0, amount = egpAmt, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = finalNote, smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null, photo = photo))
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().imePadding().padding(horizontal = 10.dp, vertical = 10.dp), contentAlignment = Alignment.BottomCenter) {
+            Surface(
+                Modifier.fillMaxWidth().fillMaxHeight(0.96f),
+                shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerLow
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Text(
+                        if (initial == null) "New expense" else "Edit expense",
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)
+                    )
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Field("Merchant name", merchant) { merchant = it }
+                        Field("Amount", amount, KeyboardType.Decimal) { amount = it }
+                        if (initial == null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(currency, { currency = it.uppercase().take(4) }, label = { Text("Currency") }, modifier = Modifier.weight(1f), singleLine = true)
+                                OutlinedTextField(rate, { rate = it }, label = { Text("Rate to EGP") }, modifier = Modifier.weight(1f), singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                            }
+                            if (currency.trim().uppercase() != "EGP") Text("Saved in EGP: amount x rate. The original stays in the note.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!lockType) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(type == "CASH", { type = "CASH" }, { Text("Cash") })
+                            FilterChip(type == "DEBIT", { type = "DEBIT" }, { Text("Debit") })
+                        }
+                        if (!lockType && type == "DEBIT" && debitCards.isNotEmpty()) {
+                            Text("Debit card", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(debitCardId == null, { debitCardId = null }, { Text("None") })
+                                debitCards.forEach { c -> FilterChip(debitCardId == c.id, { debitCardId = c.id }, { Text(c.name + (c.last4?.let { " $it" } ?: "")) }) }
                             }
                         }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Scan receipt (auto-fill from photo)") }
-                    scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mark this expense (red)")
-                    Switch(flagged, { flagged = it })
-                }
-                if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
-                if (initial != null) {
+                        DateField("Date", date, false) { date = it }
+                        CategoryPicker(cat) { cat = it }
+                        NoteField(note) { note = it }
+                        PhotoField(photo) { photo = it }
+                        if (initial == null) {
+                            OutlinedButton(onClick = {
+                                val ph = photo
+                                if (ph == null) scanMsg = "Add a receipt photo first, then scan it"
+                                else {
+                                    scanMsg = "Reading the receipt..."
+                                    ReceiptOcr.scanStoredPhoto(dlgCtx, ph) { a, m ->
+                                        if (a != null) amount = fmt2(a)
+                                        if (m != null && merchant.isBlank()) merchant = m
+                                        scanMsg = if (a == null && m == null) "Could not read the receipt - type the details" else "Filled from the receipt - please check"
+                                    }
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text("Scan receipt (auto-fill from photo)") }
+                            scanMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Mark this expense (red)")
+                            Switch(flagged, { flagged = it })
+                        }
+                        if (error) Text("Please check the amount and date", color = MaterialTheme.colorScheme.error)
+                        if (initial != null) {
+                            HorizontalDivider()
+                            Text("Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            when {
+                                initial.smsBody != null -> Text(initial.smsBody, style = MaterialTheme.typography.bodySmall)
+                                initial.smsKey != null && sourceLoading -> Text("Looking for the original SMS on the phone...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                initial.smsKey != null && sourceText != null -> Text(sourceText, style = MaterialTheme.typography.bodySmall)
+                                initial.smsKey != null -> Text("Imported from SMS; the message is no longer on the phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else -> Text("Added manually - no source.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                        if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     HorizontalDivider()
-                    Text("Source", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    when {
-                        initial.smsBody != null -> Text(initial.smsBody, style = MaterialTheme.typography.bodySmall)
-                        initial.smsKey != null && sourceLoading -> Text("Looking for the original SMS on the phone...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        initial.smsKey != null && sourceText != null -> Text(sourceText, style = MaterialTheme.typography.bodySmall)
-                        initial.smsKey != null -> Text("Imported from SMS; the message is no longer on the phone.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else -> Text("Added manually - no source.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    // Cancel and Save stay pinned here, above the keyboard, so a save never needs a scroll.
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss) { Text("Cancel") }
+                        Spacer(Modifier.width(10.dp))
+                        Button(onClick = { submit() }) { Text("Save") }
                     }
                 }
-                if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                if (onArchive != null) TextButton(onClick = onArchive) { Text(if (initial?.archived == true) "Unarchive" else "Archive", color = MaterialTheme.colorScheme.primary) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val a = amount.toDoubleOrNull()
-                val d = runCatching { LocalDate.parse(date.trim()) }.getOrNull()
-                if (a == null || a <= 0 || d == null) error = true
-                else {
-                    val (egpAmt, suffix) = if (initial == null) Analytics.toEgp(a, currency, rate.toDoubleOrNull() ?: 1.0) else a to null
-                    val finalNote = if (suffix != null) (note.trim() + " " + suffix).trim() else note.trim()
-                    onSave(Expense(id = initial?.id ?: 0, amount = egpAmt, date = d.toString(), merchant = merchant.trim(), category = cat ?: "", type = type, note = finalNote, smsKey = initial?.smsKey, deletedAt = initial?.deletedAt, flagged = flagged, debitCardId = if (type == "DEBIT") debitCardId else null, photo = photo))
-                }
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
-    )
+        }
+    }
 }
 
 @Composable
@@ -888,14 +919,27 @@ private fun SwipeToUnmark(onUnmark: () -> Unit, content: @Composable () -> Unit)
     }
 }
 
-/** Pick a month and a year directly. */
+/** Pick a month and a year directly. The header row holds the History button instead of a title. */
 @Composable
-fun MonthPickerDialog(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -> Unit) {
+fun MonthPickerDialog(current: YearMonth, onPick: (YearMonth) -> Unit, onDismiss: () -> Unit, onHistory: () -> Unit) {
     var year by remember { mutableStateOf(current.year) }
     val names = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Choose month") },
+        title = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = onHistory,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    ListIcon(MaterialTheme.colorScheme.primary, 16)
+                    Spacer(Modifier.width(8.dp))
+                    Text("History", color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
