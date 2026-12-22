@@ -528,8 +528,9 @@ private fun HistoryRow(
                     }
                 }
                 Text(
-                    historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date),
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    historyFilterLabel(t.type) + " \u00B7 " + historyDayLabel(t.date) + (if (t.isArchived()) " \u00B7 Archived" else ""),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(8.dp))

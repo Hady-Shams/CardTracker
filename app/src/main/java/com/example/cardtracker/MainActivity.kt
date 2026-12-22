@@ -521,11 +521,12 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         tab == 1 && cardsMode == 2 -> sumCash
         else -> null
     }
-    // Every expense and credit purchase that is not archived, newest first: the History page's rows.
+    // Every expense and credit purchase in the database, archived ones included, newest first: the
+    // History page's rows. Trash stays out: these lists already exclude rows with a deletedAt.
     val allExpenseRows = (
-        purchases.filter { !it.archived }.map { p ->
+        purchases.map { p ->
             Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
-        } + expenses.filter { !it.archived }.map { e ->
+        } + expenses.map { e ->
             Tx(e.merchant.ifBlank { "No merchant" }, e.type, e.date, e.amount, e.category, null, e)
         }).sortedByDescending { it.date }
     SumBackHandler(activeSum ?: sumHome)
