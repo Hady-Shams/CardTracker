@@ -2,6 +2,7 @@ package com.example.cardtracker
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,19 +200,52 @@ private fun GradientSlider(label: String, value: Float, colors: List<Color>, onV
     }
 }
 
-/** A colour dot and a button that opens the sheet: the inline replacement for the old picker. */
+/**
+ * The one colour chooser: two rows of four, the seven palette slots and the wheel in the eighth.
+ * A short tap picks that colour for the thing being edited; a long press edits that slot for the
+ * whole app; the wheel opens the sheet and its colour applies to the thing being edited.
+ */
 @Composable
-fun ColourField(color: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(
-        modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Color(color or (0xFF shl 24))))
-        OutlinedButton(onClick = { open = true }) { Text("Custom colour") }
+fun PaletteGrid(current: Int, onPick: (Int) -> Unit) {
+    val ctx = LocalContext.current
+    var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
+    var editSlot by remember { mutableStateOf<Int?>(null) }
+    var wheel by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            slots.take(4).forEachIndexed { i, c ->
+                MarkSwatch(c, current == c, { onPick(c) }, { editSlot = i })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            slots.drop(4).forEachIndexed { j, c ->
+                MarkSwatch(c, current == c, { onPick(c) }, { editSlot = j + 4 })
+            }
+            Box(
+                Modifier.size(42.dp).clip(CircleShape)
+                    .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
+                    .clickable { wheel = true },
+                contentAlignment = Alignment.Center
+            ) {
+                if (!slots.contains(current)) Box(Modifier.size(18.dp).clip(CircleShape).background(Color(current)))
+            }
+        }
     }
-    if (open) {
-        ColourSheet(color or (0xFF shl 24), onPick = { onPick(it); open = false }, onDismiss = { open = false })
+    val slot = editSlot
+    if (slot != null) {
+        ColourSheet(
+            initial = slots.getOrElse(slot) { MARK_RED },
+            onPick = { c ->
+                val next = slots.toMutableList()
+                if (slot in next.indices) next[slot] = c
+                Prefs.setMarkPalette(ctx, next)
+                slots = next
+                editSlot = null
+            },
+            onDismiss = { editSlot = null }
+        )
+    }
+    if (wheel) {
+        ColourSheet(initial = current, onPick = { c -> onPick(c); wheel = false }, onDismiss = { wheel = false })
     }
 }

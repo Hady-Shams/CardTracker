@@ -136,35 +136,10 @@ private fun ratioColor(r: Double): Color = when { r >= 1.0 -> C_RED; r >= 0.8 ->
 /** Colour palette for a Plan row: the app's eight colours, a wheel for any colour, and Default to clear. */
 @Composable
 private fun ColorPickDialog(current: Int?, onPick: (Int) -> Unit, onDefault: () -> Unit, onDismiss: () -> Unit) {
-    var wheel by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Colour") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CAT_COLORS.forEach { col ->
-                        val sel = current == col.toArgb()
-                        Box(
-                            Modifier.size(30.dp)
-                                .then(if (sel) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
-                                .clickable { onPick(col.toArgb()) },
-                            contentAlignment = Alignment.Center
-                        ) { Box(Modifier.size(if (sel) 18.dp else 22.dp).background(col, CircleShape)) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
-                        Modifier.size(30.dp).background(
-                            Brush.sweepGradient(listOf(Color(0xFFFF5A5A), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFF2F7BFF), Color(0xFFB06AD8), Color(0xFFFF5A5A))),
-                            CircleShape
-                        ).clickable { wheel = !wheel }
-                    )
-                    Text("Any colour", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (wheel) ColourField(current ?: CAT_COLORS[0].toArgb()) { onPick(it) }
-            }
-        },
+        text = { PaletteGrid(current ?: 0) { onPick(it) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         dismissButton = { TextButton(onClick = onDefault) { Text("Default") } }
     )

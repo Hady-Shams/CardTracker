@@ -1128,7 +1128,7 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             Text(label)
                         }
                     }
-                    if (mode == 2) ColourField(hdrCustomOf(key)) { Prefs.setHdrCustom(ctx, key, it); hdrVer++ }
+                    if (mode == 2) PaletteGrid(hdrCustomOf(key)) { Prefs.setHdrCustom(ctx, key, it); hdrVer++ }
                 }
             },
             confirmButton = { TextButton(onClick = { hdrTarget = null }) { Text("Done") } }
@@ -1667,7 +1667,7 @@ fun CardDialog(
                 }
                 DateField("Change only the next due date", nextDue, true) { nextDue = it }
                 Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ColourField(cardColor ?: CREDIT_GRADS[0].toInt()) { cardColor = it }
+                PaletteGrid(cardColor ?: CREDIT_GRADS[0].toInt()) { cardColor = it }
                 if (cardColor != null) TextButton(onClick = { cardColor = null }) { Text("Automatic color") }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); androidx.compose.material3.Switch(auto, { auto = it })

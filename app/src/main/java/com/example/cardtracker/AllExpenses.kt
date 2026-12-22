@@ -212,61 +212,13 @@ fun histMarked(t: Tx): Boolean = t.purchase?.flagged == true || t.expense?.flagg
 @Composable
 fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String, Int) -> Unit, onDismiss: () -> Unit) {
     if (rowKey == null) return
-    val ctx = LocalContext.current
-    var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
-    var editSlot by remember(rowKey) { mutableStateOf<Int?>(null) }
-    var wheel by remember(rowKey) { mutableStateOf(false) }
     val cur = colors[rowKey] ?: MARK_RED
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mark colour") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    slots.take(4).forEachIndexed { i, c ->
-                        MarkSwatch(c, cur == c, { onPick(rowKey, c) }, { editSlot = i })
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    slots.drop(4).forEachIndexed { j, c ->
-                        MarkSwatch(c, cur == c, { onPick(rowKey, c) }, { editSlot = j + 4 })
-                    }
-                    // Eighth slot: the wheel, which opens the sheet on this row's colour.
-                    Box(
-                        Modifier.size(42.dp).clip(CircleShape)
-                            .background(Brush.sweepGradient(MARK_WHEEL_COLORS))
-                            .clickable { wheel = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (!slots.contains(cur)) Box(Modifier.size(18.dp).clip(CircleShape).background(Color(cur)))
-                    }
-                }
-                Text(
-                    "Long press a colour to change it.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
+        text = { PaletteGrid(cur) { onPick(rowKey, it) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
-    val slot = editSlot
-    if (slot != null) {
-        ColourSheet(
-            initial = slots.getOrElse(slot) { MARK_RED },
-            onPick = { c ->
-                val next = slots.toMutableList()
-                if (slot in next.indices) next[slot] = c
-                Prefs.setMarkPalette(ctx, next)
-                slots = next
-                editSlot = null
-            },
-            onDismiss = { editSlot = null }
-        )
-    }
-    if (wheel) {
-        ColourSheet(initial = cur, onPick = { c -> onPick(rowKey, c); wheel = false }, onDismiss = { wheel = false })
-    }
 }
 
 /* ---------------------------------------------------------------------------------------------

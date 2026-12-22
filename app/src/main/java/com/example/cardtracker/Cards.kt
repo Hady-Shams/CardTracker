@@ -683,7 +683,7 @@ fun DebitCardDialog(initial: DebitCard?, currentBalance: Double? = null, onSaveB
                 Field("SMS sender (as in your messages)", sender) { sender = it }
                 if (initial == null || onSaveBalance != null) Field("Current balance (EGP)", balance, KeyboardType.Decimal) { balance = it }
                 Text("Color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ColourField(color) { color = it }
+                PaletteGrid(color) { color = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Import this card's SMS automatically", Modifier.weight(1f)); Switch(auto, { auto = it })
                 }

@@ -118,59 +118,14 @@ private fun TypeChip(
 private fun TypeColourDialog(
     type: String, current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit
 ) {
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     val title = when (type) { "CREDIT" -> "Credit colour"; "DEBIT" -> "Debit colour"; else -> "Cash colour" }
     val cur = current.takeIf { it != 0 } ?: typeColorOf(emptyMap(), type).toArgb()
-    var slots by remember { mutableStateOf(Prefs.markPalette(ctx)) }
-    var editSlot by remember { mutableStateOf<Int?>(null) }
-    var wheel by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    slots.take(4).forEachIndexed { i, c -> MarkSwatch(c, cur == c, { onPick(c) }, { editSlot = i }) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    slots.drop(4).forEachIndexed { j, c -> MarkSwatch(c, cur == c, { onPick(c) }, { editSlot = j + 4 }) }
-                    Box(
-                        Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(androidx.compose.ui.graphics.Brush.sweepGradient(MARK_WHEEL_COLORS))
-                            .clickable { wheel = true },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (current != 0 && !slots.contains(current)) {
-                            Box(Modifier.size(18.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(current)))
-                        }
-                    }
-                }
-                Text(
-                    "Long press a colour to change it.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        },
+        text = { PaletteGrid(cur) { onPick(it) } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
     )
-    val slot = editSlot
-    if (slot != null) {
-        ColourSheet(
-            initial = slots.getOrElse(slot) { MARK_RED },
-            onPick = { c ->
-                val next = slots.toMutableList()
-                if (slot in next.indices) next[slot] = c
-                Prefs.setMarkPalette(ctx, next)
-                slots = next
-                editSlot = null
-            },
-            onDismiss = { editSlot = null }
-        )
-    }
-    if (wheel) {
-        ColourSheet(initial = cur, onPick = { c -> onPick(c); wheel = false }, onDismiss = { wheel = false })
-    }
 }
 
 /** Everything archived, all three types in one page, with a search and a type filter. */

@@ -146,24 +146,8 @@ fun CategoriesScreen(
                                 }
                             }
                             if (picking) Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                var wheel by remember(c) { mutableStateOf(false) }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    CAT_COLORS.forEach { col ->
-                                        Box(Modifier.size(28.dp).background(col, RoundedCornerShape(14.dp)).clickable {
-                                            Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col.toArgb()))
-                                            picking = false; rev++
-                                        })
-                                    }
-                                    Box(
-                                        Modifier.size(28.dp).background(
-                                            androidx.compose.ui.graphics.Brush.sweepGradient(
-                                                listOf(Color(0xFFFF5A5A), Color(0xFFF7B731), Color(0xFF4CC9A0), Color(0xFF2F7BFF), Color(0xFFB06AD8), Color(0xFFFF5A5A))
-                                            ), RoundedCornerShape(14.dp)
-                                        ).clickable { wheel = !wheel }
-                                    )
-                                }
-                                if (wheel) ColourField(catColor(ctx, c, cats).toArgb()) { col ->
-                                    Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col)); rev++
+                                PaletteGrid(catColor(ctx, c, cats).toArgb()) { col ->
+                                    Prefs.setCatColors(ctx, Prefs.catColors(ctx) + (c to col)); picking = false; rev++
                                 }
                             }
                         }
