@@ -745,7 +745,15 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                     }
                 }
             },
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (showInvestArchive || showInvestTrash) 16.dp else 100.dp),
+            // The Add card button floats 92dp up on the Credit and Debit segments, so the last row has to clear it.
+            contentPadding = PaddingValues(
+                start = 16.dp, end = 16.dp, top = 8.dp,
+                bottom = when {
+                    showInvestArchive || showInvestTrash -> 16.dp
+                    cardsMode == 0 || cardsMode == 1 -> 168.dp
+                    else -> 100.dp
+                }
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if ((!hasSms || !hasNotif) && (cardsMode == 0 || cardsMode == 1)) {
@@ -852,12 +860,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                             }
                         }
                     })
-            }
-            if (cardsMode == 0 && selCredit != null && flaggedList.any { it.cardId == selCredit.card.id }) item(key = "marked") {
-                OutlinedButton(onClick = { showMarked = true }, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.size(10.dp).background(FLAG_RED, androidx.compose.foundation.shape.RoundedCornerShape(5.dp)))
-                    Text("  Marked items (${flaggedList.count { it.cardId == selCredit?.card?.id }})")
-                }
             }
             if (cardsMode == 0 && cards.isEmpty()) {
                 item(key = "empty") {
