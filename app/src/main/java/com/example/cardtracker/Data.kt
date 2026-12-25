@@ -35,7 +35,13 @@ data class Card(
     val owedOverride: Double? = null,  // owed amount typed by hand; null = calculated from purchases
     @ColumnInfo(defaultValue = "1") val autoImport: Boolean = true,  // live SMS import on/off for this card
     val color: Int? = null,  // free card color; null = automatic
-    @ColumnInfo(defaultValue = "0") val prepaid: Double = 0.0  // paid more than owed; offsets future owed
+    @ColumnInfo(defaultValue = "0") val prepaid: Double = 0.0,  // paid more than owed; offsets future owed
+    // The last statement the bank sent for this card, read from its SMS.
+    val statementAmount: Double? = null,
+    val statementMinimum: Double? = null,
+    val statementDue: String? = null,    // yyyy-MM-dd
+    val statementMonth: String? = null,  // yyyy-MM
+    val rewardPoints: Int? = null        // points balance; the bank's number, correctable by hand
 )
 
 val Card.label: String
@@ -478,7 +484,18 @@ val MIGRATION_16_17 = object : androidx.room.migration.Migration(16, 17) {
     }
 }
 
-@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class, DeletedSmsKey::class, InvestAccount::class, InvestEntry::class], version = 17, exportSchema = false)
+val MIGRATION_17_18 = object : androidx.room.migration.Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // The card keeps the last statement it received, and its points balance.
+        db.execSQL("ALTER TABLE cards ADD COLUMN statementAmount REAL")
+        db.execSQL("ALTER TABLE cards ADD COLUMN statementMinimum REAL")
+        db.execSQL("ALTER TABLE cards ADD COLUMN statementDue TEXT")
+        db.execSQL("ALTER TABLE cards ADD COLUMN statementMonth TEXT")
+        db.execSQL("ALTER TABLE cards ADD COLUMN rewardPoints INTEGER")
+    }
+}
+
+@Database(entities = [Card::class, Purchase::class, Expense::class, Recurring::class, Income::class, DebitCard::class, DebitDeposit::class, Transfer::class, DeletedSmsKey::class, InvestAccount::class, InvestEntry::class], version = 18, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun cardDao(): CardDao
     abstract fun deletedSmsDao(): DeletedSmsDao
@@ -499,7 +516,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "cards.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17).build().also { INSTANCE = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18).build().also { INSTANCE = it }
             }
     }
 }

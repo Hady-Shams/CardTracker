@@ -68,7 +68,10 @@ object Calculator {
         return pay
     }
 
-    /** Settlement date if set, otherwise purchase date. */
+    /** A statement date that puts the purchase in the next statement, so its pay date moves one month on. */
+    fun nextStatementDate(card: Card, d: LocalDate): LocalDate = statementClose(card, d).plusDays(1)
+
+    /** Statement date if set, otherwise purchase date. */
     fun effectiveDate(p: Purchase): LocalDate =
         LocalDate.parse(p.settlementDate ?: p.purchaseDate)
 

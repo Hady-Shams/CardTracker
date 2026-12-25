@@ -101,4 +101,26 @@ class NewFeaturesTest {
         assertNull(amount)
         assertNull(merchant)
     }
+
+    // ---- statement date: "Move to next" ----
+    @Test
+    fun statementMoveGoesExactlyOneMonthLater() {
+        val c = Card(id = 1, name = "QNB", cycleStartDay = 1, lastPayDay = 26, creditLimit = 30000.0)
+        val buy = java.time.LocalDate.of(2026, 11, 10)
+        assertEquals(java.time.LocalDate.of(2026, 12, 26), Calculator.firstPayDate(c, buy))
+        val moved = Calculator.nextStatementDate(c, buy)
+        assertEquals(java.time.LocalDate.of(2027, 1, 26), Calculator.firstPayDate(c, moved))
+        val again = Calculator.nextStatementDate(c, moved)
+        assertEquals(java.time.LocalDate.of(2027, 2, 26), Calculator.firstPayDate(c, again))
+    }
+
+    @Test
+    fun statementMoveCarriesEveryInstallment() {
+        val c = Card(id = 1, name = "QNB", cycleStartDay = 16, lastPayDay = 1, creditLimit = 30000.0)
+        val p = Purchase(id = 1, cardId = 1, amount = 900.0, purchaseDate = "2026-11-20", months = 3)
+        val before = (0..2).map { Calculator.installmentPayDate(c, p, it) }
+        val moved = p.copy(settlementDate = Calculator.nextStatementDate(c, Calculator.effectiveDate(p)).toString())
+        val after = (0..2).map { Calculator.installmentPayDate(c, moved, it) }
+        before.zip(after).forEach { (b, a) -> assertEquals(b.plusMonths(1), a) }
+    }
 }

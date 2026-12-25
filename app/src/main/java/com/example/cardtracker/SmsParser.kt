@@ -11,6 +11,16 @@ import java.time.ZoneId
  */
 data class ParsedTx(val amount: Double, val merchant: String?, val last4: String?, val debit: Boolean = false)
 
+/** A bank statement message: what the card owes for the month, when it is due, and the points balance. */
+data class ParsedStatement(
+    val amount: Double? = null, val minimum: Double? = null,
+    val due: String? = null,    // yyyy-MM-dd
+    val month: String? = null,  // yyyy-MM
+    val points: Int? = null
+) {
+    val nothing: Boolean get() = amount == null && minimum == null && due == null && month == null && points == null
+}
+
 object SmsParser {
 
     // Words that mean "this is NOT a purchase" (checked first).
@@ -87,6 +97,114 @@ object SmsParser {
         balanceRegex.find(westernDigits(body))?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
 
     fun last4Of(body: String): String? = last4Regex.find(westernDigits(body))?.groupValues?.get(1)
+
+    // ----- statements: "your statement for November is X, minimum Y, due before D, points P" -----
+
+    // Written in plain Arabic (see plainArabic): alef without hamza, yaa, and haa for taa marbuta.
+    private val statementWords = listOf("statement", "بيان", "كشف حساب", "كشف الحساب")
+    private val minimumWords = listOf("minimum", "الحد الادني", "اقل مبلغ")
+    private val dueWords = listOf("due", "السداد", "الاستحقاق", "استحقاق", "قبل", "before")
+    private val pointsWords = listOf("points", "النقاط", "نقاط")
+
+    private val arabicMonths = linkedMapOf(
+        "يناير" to 1, "فبراير" to 2, "مارس" to 3, "ابريل" to 4, "مايو" to 5, "يونيو" to 6, "يونيه" to 6,
+        "يوليو" to 7, "يوليه" to 7, "اغسطس" to 8, "سبتمبر" to 9, "اكتوبر" to 10, "نوفمبر" to 11, "ديسمبر" to 12
+    )
+    private val englishMonths = listOf(
+        "january", "february", "march", "april", "may", "june",
+        "july", "august", "september", "october", "november", "december"
+    )
+
+    /** Arabic letters typed several ways, and the marks on them, folded to one form for matching. */
+    fun plainArabic(t: String): String = buildString {
+        for (ch in t) when (ch) {
+            in '\u064B'..'\u0652' -> {}          // harakat
+            '\u0640' -> {}                        // tatweel
+            'أ', 'إ', 'آ' -> append('ا')
+            'ى' -> append('ي')
+            'ة' -> append('ه')
+            else -> append(ch)
+        }
+    }
+
+    private val numRegex = Regex(NUM)
+    private val decimalRegex = Regex("([0-9]{1,3}(?:,[0-9]{3})*\\.[0-9]{1,2})")
+    private val dmyRegex = Regex("(\\d{1,2})\\s*[/\\-.]\\s*(\\d{1,2})\\s*[/\\-.]\\s*(\\d{4})")
+    private val isoRegex = Regex("(\\d{4})-(\\d{2})-(\\d{2})")
+
+    /** The first number in [t] starting at [from], looking [span] characters ahead. */
+    private fun numAfter(t: String, from: Int, span: Int = 40): Double? {
+        val a = from.coerceIn(0, t.length)
+        val seg = t.substring(a, (a + span).coerceAtMost(t.length))
+        val m = numRegex.find(seg) ?: return null
+        return m.groupValues[1].replace(",", "").toDoubleOrNull()
+    }
+
+    /** First place one of [words] appears, with its length, so the number after it can be read. */
+    private fun firstOf(t: String, words: List<String>): Pair<Int, Int>? =
+        words.mapNotNull { w -> t.indexOf(w).takeIf { it >= 0 }?.let { it to w.length } }.minByOrNull { it.first }
+
+    /**
+     * Reads a statement message. Null when the message is not one: it needs a statement word and at
+     * least one of a minimum, a points balance or a due word, so ordinary purchase messages never
+     * land here. Amounts are absolute: the bank writes them negative.
+     */
+    fun parseStatement(body: String): ParsedStatement? {
+        val text = plainArabic(westernDigits(body.trim()))
+        val low = text.lowercase()
+        if (statementWords.none { low.contains(it) }) return null
+        val minHit = firstOf(low, minimumWords)
+        val ptsHit = firstOf(low, pointsWords)
+        val dueHit = firstOf(low, dueWords)
+        if (minHit == null && ptsHit == null && dueHit == null) return null
+
+        // Money in the message, in the order it is written. Amounts with a currency word win; when the
+        // message writes them bare, a number with a decimal point stands in (points and years have none).
+        val tagged = amountRegexes.flatMap { r ->
+            r.findAll(text).mapNotNull { m -> m.groupValues[1].replace(",", "").toDoubleOrNull()?.let { m.range.first to it } }
+        }.sortedBy { it.first }
+        val money: List<Pair<Int, Double>> = if (tagged.isNotEmpty()) tagged else decimalRegex.findAll(text)
+            .mapNotNull { m -> m.groupValues[1].replace(",", "").toDoubleOrNull()?.let { m.range.first to it } }
+            .sortedBy { it.first }.toList()
+        val beforeMin = if (minHit != null) money.filter { it.first < minHit.first } else emptyList()
+        val statementAmount = (beforeMin.lastOrNull() ?: money.firstOrNull())?.second?.let { kotlin.math.abs(it) }
+        val minimum = minHit?.let { numAfter(text, it.first + it.second) }?.let { kotlin.math.abs(it) }
+        val points = ptsHit?.let { numAfter(text, it.first + it.second) }?.let { kotlin.math.abs(it).toInt() }
+
+        // Dates, dd/MM/yyyy or yyyy-MM-dd, with where each one sits.
+        val dates = (dmyRegex.findAll(text).mapNotNull { m ->
+            val d = m.groupValues[1].toIntOrNull(); val mo = m.groupValues[2].toIntOrNull(); val y = m.groupValues[3].toIntOrNull()
+            if (d == null || mo == null || y == null) null
+            else runCatching { java.time.LocalDate.of(y, mo, d) }.getOrNull()?.let { m.range.first to it }
+        } + isoRegex.findAll(text).mapNotNull { m ->
+            val y = m.groupValues[1].toIntOrNull(); val mo = m.groupValues[2].toIntOrNull(); val d = m.groupValues[3].toIntOrNull()
+            if (d == null || mo == null || y == null) null
+            else runCatching { java.time.LocalDate.of(y, mo, d) }.getOrNull()?.let { m.range.first to it }
+        }).sortedBy { it.first }
+        val dueDate = (dueHit?.let { h -> dates.firstOrNull { it.first >= h.first + h.second } } ?: dates.firstOrNull())?.second
+
+        // The month the statement covers: a month name, taken before the due words when there is a choice.
+        val monthHits = mutableListOf<Pair<Int, Int>>()
+        arabicMonths.forEach { (name, n) ->
+            var i = low.indexOf(name)
+            while (i >= 0) { monthHits += i to n; i = low.indexOf(name, i + 1) }
+        }
+        englishMonths.forEachIndexed { idx, name ->
+            var i = low.indexOf(name)
+            while (i >= 0) { monthHits += i to idx + 1; i = low.indexOf(name, i + 1) }
+        }
+        val monthHit = (dueHit?.let { h -> monthHits.filter { it.first < h.first }.minByOrNull { it.first } }) ?: monthHits.minByOrNull { it.first }
+        val yearAfterMonth = monthHit?.let { h ->
+            Regex("(20\\d{2})").find(text.substring(h.first, (h.first + 40).coerceAtMost(text.length)))?.groupValues?.get(1)?.toIntOrNull()
+        }
+        val month = monthHit?.let { h ->
+            val y = yearAfterMonth ?: dueDate?.let { d -> if (h.second <= d.monthValue) d.year else d.year - 1 } ?: java.time.YearMonth.now().year
+            runCatching { java.time.YearMonth.of(y, h.second).toString() }.getOrNull()
+        }
+
+        val ps = ParsedStatement(statementAmount, minimum, dueDate?.toString(), month, points)
+        return if (ps.nothing) null else ps
+    }
 
     /** True for debit-card messages (only credit cards are imported). */
     fun isDebit(body: String): Boolean {
@@ -165,7 +283,7 @@ data class ImportStats(
 }
 
 object SmsImporter {
-    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE, DELETED }
+    enum class Result { ADDED, ADDED_DEBIT, ADDED_DEPOSIT, DUPLICATE, UNPARSED, IGNORED, NO_CARD, ADDED_UNSURE, DELETED, STATEMENT }
 
     /** One bank message on its way in: where it came from and how to recognise it again. */
     data class Src(val channel: Char, val key: String, val body: String, val date: String, val keepText: Boolean) {
@@ -206,8 +324,18 @@ object SmsImporter {
         Result.UNPARSED -> "No amount or no spending word found"
         Result.NO_CARD -> "Sender is not linked to a card"
         Result.DELETED -> "You deleted this entry earlier - left alone"
+        Result.STATEMENT -> "Statement saved on the card, not added as a purchase"
         else -> ""
     }
+
+    /** Puts the statement on the card: each field the message carried replaces the one before it. */
+    private fun Card.withStatement(st: ParsedStatement): Card = copy(
+        statementAmount = st.amount ?: statementAmount,
+        statementMinimum = st.minimum ?: statementMinimum,
+        statementDue = st.due ?: statementDue,
+        statementMonth = st.month ?: statementMonth,
+        rewardPoints = st.points ?: rewardPoints
+    )
 
     private fun dateOf(millis: Long) = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
 
@@ -362,6 +490,19 @@ object SmsImporter {
         val allDebits = db.debitDao().all()
         val debits = matchDebit(allDebits, sender)
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
+        // A statement is saved on the card and never becomes a purchase. Digits that belong to a
+        // debit card still win, so a debit statement never lands on a credit card.
+        val stL4 = SmsParser.last4Of(body)
+        if (credit.isNotEmpty() && allDebits.none { stL4 != null && it.last4 == stL4 }) {
+            val stmt = SmsParser.parseStatement(body)
+            if (stmt != null) {
+                val stmtCard = credit.firstOrNull { stL4 != null && it.last4 == stL4 }
+                    ?: credit.firstOrNull { it.last4 == null } ?: credit.first()
+                if (live && !stmtCard.autoImport) return Result.IGNORED
+                db.cardDao().update(stmtCard.withStatement(stmt))
+                return Result.STATEMENT
+            }
+        }
         val rule = SmsRules.match(ctx, body, Sources.sms(sender))
         if (rule == RuleKind.IGNORE || rule == RuleKind.REFUND || rule == RuleKind.REVERSAL) return Result.IGNORED
         val l4 = SmsParser.last4Of(body)
@@ -474,6 +615,7 @@ object SmsImporter {
             Result.UNPARSED -> copy(scanned = scanned + 1, unparsed = unparsed + 1, skipped = sk)
             Result.IGNORED -> copy(scanned = scanned + 1, ignored = ignored + 1, skipped = sk)
             Result.DELETED -> copy(scanned = scanned + 1, ignored = ignored + 1, skipped = sk)
+            Result.STATEMENT -> copy(scanned = scanned + 1)
             Result.NO_CARD -> copy(otherSenders = otherSenders + 1)
         }
     }
@@ -483,8 +625,14 @@ object SmsImporter {
         val db = AppDatabase.get(ctx)
         var st = ImportStats()
         for (m in msgs) {
-            val parsed = SmsParser.parse(m.body)
             val s = Src('S', Dedupe.replaySmsKey(m.address, m.body, dateOf(m.date)), m.body, dateOf(m.date), true)
+            val stmt = SmsParser.parseStatement(m.body)
+            if (stmt != null) {
+                db.cardDao().update(card.withStatement(stmt))
+                st = st.with(Result.STATEMENT, m.body)
+                continue
+            }
+            val parsed = SmsParser.parse(m.body)
             val r = if (parsed == null) skipResult(m.body) else insertCredit(ctx, db, card, parsed, s)
             st = st.with(r, m.body)
         }

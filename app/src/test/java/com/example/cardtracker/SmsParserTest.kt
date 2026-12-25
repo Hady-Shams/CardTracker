@@ -24,6 +24,48 @@ class SmsParserTest {
         assertEquals("valU: amazon Retail Ecommerce", t.merchant)
         assertNull(t.last4)
     }
+    @Test fun qnbStatementParsed() {
+        val body = "عزيزي العميل، بيان بطاقة الائتمان المنتهية بـ6264 لشهر نوفمبر 2026 بمبلغ 6053.16 جنيه، " +
+            "الحد الأدنى للسداد 302.66 جنيه، يرجى السداد قبل 27/12/2026، رصيد النقاط الحالي 7498."
+        val st = SmsParser.parseStatement(body)
+        assertNotNull(st)
+        assertEquals(6053.16, st!!.amount!!, 0.001)
+        assertEquals(302.66, st.minimum!!, 0.001)
+        assertEquals("2026-12-27", st.due)
+        assertEquals("2026-11", st.month)
+        assertEquals(7498, st.points)
+        // A statement is never a purchase.
+        assertNull(SmsParser.parse(body))
+    }
+
+    @Test fun statementWithNegativeAmounts() {
+        val body = "بيان بطاقتك المنتهية 6264 لشهر ديسمبر بمبلغ -1200.50 جنيه، الحد الادنى للسداد -60.00 جنيه، " +
+            "تاريخ الاستحقاق 26/01/2027، رصيد نقاطك 12500"
+        val st = SmsParser.parseStatement(body)
+        assertNotNull(st)
+        assertEquals(1200.50, st!!.amount!!, 0.001)
+        assertEquals(60.00, st.minimum!!, 0.001)
+        assertEquals("2027-01-26", st.due)
+        // December statement due in January: the statement year is the one before the due year.
+        assertEquals("2026-12", st.month)
+        assertEquals(12500, st.points)
+    }
+
+    @Test fun statementWithoutCurrencyWord() {
+        val body = "بيان بطاقة رقم 6264 لشهر اكتوبر: المبلغ 3,450.75 والحد الادنى 172.54 والسداد قبل 26/11/2026 ورصيد النقاط 210"
+        val st = SmsParser.parseStatement(body)
+        assertNotNull(st)
+        assertEquals(3450.75, st!!.amount!!, 0.001)
+        assertEquals(172.54, st.minimum!!, 0.001)
+        assertEquals("2026-11-26", st.due)
+        assertEquals("2026-10", st.month)
+        assertEquals(210, st.points)
+    }
+
+    @Test fun purchaseIsNotAStatement() {
+        assertNull(SmsParser.parseStatement("Your Credit Card ****6264 had a Successful transaction of EGP 519.99 @Google Orecraft Orc M, your available bal.EGP 15673.67. For Inquiries call 19700."))
+    }
+
     @Test fun otpIgnored() {
         assertNull(SmsParser.parse("Your OTP is 123456 for transaction of EGP 100"))
     }

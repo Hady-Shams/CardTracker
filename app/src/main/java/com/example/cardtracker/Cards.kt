@@ -103,7 +103,9 @@ fun CardsSwitch(active: Int, onChange: (Int) -> Unit) {
 fun WalletCardVisual(
     title: String, last4: String?, badge: String?, leftLabel: String, leftValue: String,
     rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier,
-    footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null
+    footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null,
+    statementAmount: String? = null, statementMinimum: String? = null, statementPoints: String? = null,
+    statementLine: String = ""
 ) {
     val c2 = if (c1 == Color(0xFF6D5CFF)) Color(0xFF00C2A8) else Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
@@ -143,8 +145,46 @@ fun WalletCardVisual(
                 Modifier.background(Color(0xFFF7D07A), RoundedCornerShape(14.dp)).clickable { action.second() }.padding(horizontal = 12.dp, vertical = 6.dp)
             ) { Text(action.first, color = Color(0xFF3B2E00), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
         }
+        // The statement the bank sent for this card, once there is one.
+        if (statementAmount != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
+            Row(Modifier.fillMaxWidth()) {
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                    Text("Statement", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                    Text(statementAmount, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Minimum", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                    Text(statementMinimum ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text("Points", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                    Text(statementPoints ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+            if (statementLine.isNotEmpty()) Text(statementLine, color = Color(0xFFE8E8EE), fontSize = 11.sp, maxLines = 1)
+        }
     }
 }
+
+/** "November 2026 statement, due 27 Dec" from what the bank last sent for this card. */
+fun statementLineOf(card: Card): String {
+    val month = card.statementMonth?.let {
+        runCatching { java.time.YearMonth.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy", java.util.Locale.ENGLISH)) }.getOrNull()
+    }
+    val due = card.statementDue?.let {
+        runCatching { java.time.LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)) }.getOrNull()
+    }
+    return when {
+        month != null && due != null -> "$month statement, due $due"
+        month != null -> "$month statement"
+        due != null -> "Statement due $due"
+        else -> ""
+    }
+}
+
+/** Points with a thousands comma, Western digits. */
+fun pointsLabel(v: Int): String = String.format(java.util.Locale.US, "%,d", v)
 
 @Composable
 fun PagerDots(count: Int, current: Int) {
@@ -536,6 +576,10 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
                 ratio = if (limit > 0) (s.remaining / limit).toFloat() else 0f, footer = "Limit ${amt(limit)}",
                 footer2 = dueText, footer2Color = if (s.overdue) Color(0xFFFF8A80) else Color(0xFFE8E8EE),
                 action = if (s.dueItems.isNotEmpty()) ("Mark paid" to { onPay(s) }) else null,
+                statementAmount = s.card.statementAmount?.let { amt(it) },
+                statementMinimum = s.card.statementMinimum?.let { amt(it) },
+                statementPoints = s.card.rewardPoints?.let { pointsLabel(it) },
+                statementLine = statementLineOf(s.card),
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
                 modifier = Modifier.clickable { onEdit(s) }
             )

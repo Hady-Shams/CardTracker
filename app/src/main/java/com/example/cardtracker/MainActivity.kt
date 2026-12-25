@@ -1651,6 +1651,7 @@ fun CardDialog(
     var error by remember { mutableStateOf(false) }
     var owedText by remember { mutableStateOf(summary?.let { numText(it.remaining) } ?: "") }
     var nextDue by remember { mutableStateOf(initial?.dueOverride ?: "") }
+    var pointsText by remember { mutableStateOf(initial?.rewardPoints?.toString() ?: "") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1670,6 +1671,7 @@ fun CardDialog(
                     Field("Owed now", owedText, KeyboardType.Decimal) { owedText = it }
                     if (summary.owedOverridden) TextButton(onClick = { owedText = numText(summary.owedDefault) }) { Text("Reset to default (${amt(summary.owedDefault)})") }
                 }
+                Field("Reward points", pointsText, KeyboardType.Number) { pointsText = it }
                 DateField("Change only the next due date", nextDue, true) { nextDue = it }
                 Text("Card color", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ColourDot(cardColor ?: CREDIT_GRADS[0].toInt()) { cardColourOpen = true }
@@ -1694,7 +1696,9 @@ fun CardDialog(
                 val nd = nextDue.trim()
                 val ndOk = nd.isEmpty() || parseDate(nd) != null
                 val owedV = if (summary != null) owedText.replace(",", "").toDoubleOrNull() else null
-                if (name.isBlank() || s == null || p == null || l == null || s !in 1..31 || p !in 1..31 || !ndOk || (summary != null && owedV == null)) {
+                val ptsV = pointsText.trim().ifEmpty { null }?.toIntOrNull()
+                val ptsOk = pointsText.isBlank() || ptsV != null
+                if (name.isBlank() || s == null || p == null || l == null || s !in 1..31 || p !in 1..31 || !ndOk || !ptsOk || (summary != null && owedV == null)) {
                     error = true
                 } else {
                     onSave(
@@ -1715,7 +1719,12 @@ fun CardDialog(
                                 else -> initial?.owedOverride
                             },
                             autoImport = auto,
-                            color = cardColor
+                            color = cardColor,
+                            statementAmount = initial?.statementAmount,
+                            statementMinimum = initial?.statementMinimum,
+                            statementDue = initial?.statementDue,
+                            statementMonth = initial?.statementMonth,
+                            rewardPoints = ptsV
                         )
                     )
                 }
@@ -1774,7 +1783,27 @@ fun PurchaseDialog(
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
                 CategoryPicker(category) { category = it }
                 DateField("Purchase date", purchaseDate, false) { purchaseDate = it }
-                DateField("Settlement date (empty = same as purchase)", settlement, true) { settlement = it }
+                DateField("Statement date (empty = same as purchase)", settlement, true) { settlement = it }
+                // Which statement this purchase pays in, and a one-tap move to the next one.
+                val stmtBase = parseDate(settlement.ifBlank { purchaseDate })
+                val stmtPay = stmtBase?.let { Calculator.firstPayDate(card, it) }
+                val stmtNext = stmtBase?.let { Calculator.nextStatementDate(card, it).toString() }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (stmtPay != null) "Falls in the " + stmtPay.format(
+                            java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", java.util.Locale.ENGLISH)
+                        ) + " statement" else "",
+                        style = MaterialTheme.typography.bodySmall, fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f)
+                    )
+                    if (stmtNext != null) TextButton(
+                        onClick = { settlement = if (settlement.trim() == stmtNext) (initial?.settlementDate ?: "") else stmtNext },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                    ) { Text("Move to next", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary) }
+                }
                 Field("Installment months (1 = normal)", months, KeyboardType.Number) { months = it }
                 Field("Installments paid", paid, KeyboardType.Number) { paid = it }
                 Field("Notes (optional)", reason) { reason = it }

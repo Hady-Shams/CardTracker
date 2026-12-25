@@ -81,6 +81,9 @@ object Backup {
                 put("cycleStartDay", c.cycleStartDay); put("lastPayDay", c.lastPayDay)
                 put("creditLimit", c.creditLimit); put("dueOverride", c.dueOverride ?: JSONObject.NULL)
                 put("sortOrder", c.sortOrder); put("owedOverride", c.owedOverride ?: JSONObject.NULL); put("autoImport", c.autoImport); put("color", c.color ?: JSONObject.NULL); put("prepaid", c.prepaid)
+                put("statementAmount", c.statementAmount ?: JSONObject.NULL); put("statementMinimum", c.statementMinimum ?: JSONObject.NULL)
+                put("statementDue", c.statementDue ?: JSONObject.NULL); put("statementMonth", c.statementMonth ?: JSONObject.NULL)
+                put("rewardPoints", c.rewardPoints ?: JSONObject.NULL)
             })
         }
         val pa = JSONArray()
@@ -143,7 +146,12 @@ object Backup {
                 owedOverride = if (o.isNull("owedOverride") || !o.has("owedOverride")) null else o.getDouble("owedOverride"),
                 autoImport = o.optBoolean("autoImport", true),
                 color = if (o.isNull("color")) null else o.optInt("color"),
-                prepaid = o.optDouble("prepaid", 0.0)
+                prepaid = o.optDouble("prepaid", 0.0),
+                statementAmount = if (!o.has("statementAmount") || o.isNull("statementAmount")) null else o.getDouble("statementAmount"),
+                statementMinimum = if (!o.has("statementMinimum") || o.isNull("statementMinimum")) null else o.getDouble("statementMinimum"),
+                statementDue = o.str("statementDue"),
+                statementMonth = o.str("statementMonth"),
+                rewardPoints = if (!o.has("rewardPoints") || o.isNull("rewardPoints")) null else o.getInt("rewardPoints")
             )
         }
         val ps = (0 until root.getJSONArray("purchases").length()).map { i ->
