@@ -51,6 +51,21 @@ class SmsParserTest {
         assertEquals(12500, st.points)
     }
 
+    @Test fun realQnbStatementVerbatim() {
+        val body = "كشف حساب بطاقتك الائتمانية 6264**** لشهر نوفمبر هو -6053.16 جم، الحد الأدنى للسداد هو -302.66 جم " +
+            "ويستحق قبل 27/12/2026 ، رصيد النقاط الحالي 7498 يمكنك السداد و استبدال رصيد نقاطك عن طريق الخدمة " +
+            "المصرفية عبر المحمول https://onelink.to/pfchdj"
+        assertEquals("6264", SmsParser.statementLast4Of(body))
+        val st = SmsParser.parseStatement(body)
+        assertNotNull(st)
+        assertEquals(6053.16, st!!.amount!!, 0.001)
+        assertEquals(302.66, st.minimum!!, 0.001)
+        assertEquals("2026-12-27", st.due)
+        assertEquals("2026-11", st.month)
+        assertEquals(7498, st.points)
+        assertNull(SmsParser.parse(body))
+    }
+
     @Test fun statementWithoutCurrencyWord() {
         val body = "بيان بطاقة رقم 6264 لشهر اكتوبر: المبلغ 3,450.75 والحد الادنى 172.54 والسداد قبل 26/11/2026 ورصيد النقاط 210"
         val st = SmsParser.parseStatement(body)

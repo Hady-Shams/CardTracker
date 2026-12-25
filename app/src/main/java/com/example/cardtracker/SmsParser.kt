@@ -98,6 +98,12 @@ object SmsParser {
 
     fun last4Of(body: String): String? = last4Regex.find(westernDigits(body))?.groupValues?.get(1)
 
+    /** The card digits in a statement, where the bank writes them as "6264****". */
+    fun statementLast4Of(body: String): String? {
+        val t = westernDigits(body)
+        return last4Of(t) ?: Regex("(\\d{4})\\s*\\*{2,}").find(t)?.groupValues?.get(1)
+    }
+
     // ----- statements: "your statement for November is X, minimum Y, due before D, points P" -----
 
     // Written in plain Arabic (see plainArabic): alef without hamza, yaa, and haa for taa marbuta.
@@ -126,6 +132,13 @@ object SmsParser {
             else -> append(ch)
         }
     }
+
+    // A statement writes the pound as "جم" as often as "جنيه" or "ج.م", so it gets its own set.
+    private const val ST_CUR = "(?<![A-Za-z])(?:EGP|E\\.G\\.P|LE|L\\.E|جنيه|ج\\.م|جم)(?![A-Za-z])"
+    private val stAmountRegexes = listOf(
+        Regex("$ST_CUR\\s*$NUM", RegexOption.IGNORE_CASE),
+        Regex("$NUM\\s*$ST_CUR", RegexOption.IGNORE_CASE)
+    )
 
     private val numRegex = Regex(NUM)
     private val decimalRegex = Regex("([0-9]{1,3}(?:,[0-9]{3})*\\.[0-9]{1,2})")
@@ -160,7 +173,7 @@ object SmsParser {
 
         // Money in the message, in the order it is written. Amounts with a currency word win; when the
         // message writes them bare, a number with a decimal point stands in (points and years have none).
-        val tagged = amountRegexes.flatMap { r ->
+        val tagged = stAmountRegexes.flatMap { r ->
             r.findAll(text).mapNotNull { m -> m.groupValues[1].replace(",", "").toDoubleOrNull()?.let { m.range.first to it } }
         }.sortedBy { it.first }
         val money: List<Pair<Int, Double>> = if (tagged.isNotEmpty()) tagged else decimalRegex.findAll(text)
@@ -492,7 +505,7 @@ object SmsImporter {
         if (credit.isEmpty() && debits.isEmpty()) return Result.NO_CARD
         // A statement is saved on the card and never becomes a purchase. Digits that belong to a
         // debit card still win, so a debit statement never lands on a credit card.
-        val stL4 = SmsParser.last4Of(body)
+        val stL4 = SmsParser.statementLast4Of(body)
         if (credit.isNotEmpty() && allDebits.none { stL4 != null && it.last4 == stL4 }) {
             val stmt = SmsParser.parseStatement(body)
             if (stmt != null) {
