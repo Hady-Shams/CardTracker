@@ -221,8 +221,8 @@ fun MarkColourEditor(rowKey: String?, colors: Map<String, Int>, onPick: (String,
  * ------------------------------------------------------------------------------------------- */
 
 /**
- * Every expense of every month, from the History button in the month dialog. Two independent
- * filter rows (type, then marked), a search field, then the rows grouped the way the Archived page
+ * Every expense of every month, from the History button in the month dialog. Three independent
+ * filter rows (type, marked, then archived and photos), a search field, then the rows grouped the way the Archived page
  * groups them: year bars and month bars, newest year open, months closed until he opens them.
  */
 @Composable
@@ -242,9 +242,12 @@ fun AllExpensesPage(
     var type by remember { mutableStateOf("ALL") }
     var markedOn by remember { mutableStateOf(false) }
     var markColour by remember { mutableStateOf<Int?>(null) }
-    var archivedOnly by remember { mutableStateOf(false) }
     var typeOpen by remember { mutableStateOf(false) }
     var markedOpen by remember { mutableStateOf(false) }
+    var filtersOpen by remember { mutableStateOf(false) }
+    // 0 = no archived filter, 1 = archived only, 2 = unarchived only.
+    var archFilter by remember { mutableStateOf(0) }
+    var photosOnly by remember { mutableStateOf(false) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
 
     val markedRows = txs.filter { histMarked(it) }
@@ -256,7 +259,9 @@ fun AllExpensesPage(
     val shown = txs.filter { t ->
         val colourOk = !markedOn ||
             (histMarked(t) && (markColour == null || (markColors[histKey(t)] ?: MARK_RED) == markColour))
-        (type == "ALL" || t.type == type) && colourOk && (!archivedOnly || t.isArchived()) && (
+        val archOk = when (archFilter) { 1 -> t.isArchived(); 2 -> !t.isArchived(); else -> true }
+        val photoOk = !photosOnly || t.hasPhoto()
+        (type == "ALL" || t.type == type) && colourOk && archOk && photoOk && (
             s.isEmpty() || t.title.lowercase().contains(s) || t.category.lowercase().contains(s) ||
                 historyFilterLabel(t.type).lowercase().contains(s) || t.date.contains(s) ||
                 money(t.amount).contains(s)
@@ -286,20 +291,13 @@ fun AllExpensesPage(
                 trailingIcon = { if (q.isNotEmpty()) TextButton(onClick = { q = "" }) { Text("Clear") } }
             )
 
-            // Type filter on the left, folding only on its own chevron; the archived toggle stays
-            // pinned on the right in both states and is independent of the type.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
-                        Row { FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true } }
-                    }) {
-                        listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
-                            SelectablePill(historyFilterLabel(k), k == type) { type = k }
-                        }
-                    }
+            // Type filter: the whole row, so the strip is never squeezed by a pill pinned beside it.
+            CollapsibleFilterRow(open = typeOpen, onOpen = { typeOpen = it }, collapsed = {
+                Row { FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = historyFilterLabel(type)) { typeOpen = true } }
+            }) {
+                listOf("ALL", "CREDIT", "DEBIT", "CASH").forEach { k ->
+                    SelectablePill(historyFilterLabel(k), k == type) { type = k }
                 }
-                Spacer(Modifier.width(8.dp))
-                ArchivedPill(archivedOnly) { archivedOnly = !archivedOnly }
             }
 
             // Marked filter: its own row, the bookmark chip first, then one chip per mark colour in use.
@@ -326,6 +324,15 @@ fun AllExpensesPage(
                         }
                     )
                 }
+            }
+
+            // Third row: archived state and photos, independent of the type and marked filters.
+            CollapsibleFilterRow(open = filtersOpen, onOpen = { filtersOpen = it }, collapsed = {
+                FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = "Filters") { filtersOpen = true }
+            }) {
+                SelectablePill("Archived", archFilter == 1) { archFilter = if (archFilter == 1) 0 else 1 }
+                SelectablePill("Unarchived", archFilter == 2) { archFilter = if (archFilter == 2) 0 else 2 }
+                SelectablePill("Photos", photosOnly) { photosOnly = !photosOnly }
             }
 
             Text(
@@ -441,22 +448,6 @@ private fun FilterPill(icon: @Composable () -> Unit, label: String, onClick: () 
         Text(label, style = MaterialTheme.typography.labelLarge)
         Spacer(Modifier.width(6.dp))
         ChevronIcon(MaterialTheme.colorScheme.onSurfaceVariant, right = true, sizeDp = 14)
-    }
-}
-
-/** The archived toggle: same height, radius and padding as a type pill, no chevron. */
-@Composable
-private fun ArchivedPill(on: Boolean, onClick: () -> Unit) {
-    val fg = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    Row(
-        Modifier.clip(RoundedCornerShape(22.dp))
-            .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
-            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ArchiveIcon(fg, 13)
-        Spacer(Modifier.width(6.dp))
-        Text("Archived", style = MaterialTheme.typography.labelLarge, color = fg)
     }
 }
 

@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.cardtracker"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1112
-        versionName = "10.7.42"
+        versionCode = 1113
+        versionName = "10.7.43"
     }
 
     signingConfigs {
