@@ -86,7 +86,7 @@ object SpentBreakdown {
 private fun w(v: Double) = amtShort(v)
 
 @Composable
-fun TotalSpentCard(total: Double, budget: Double, safe: Double, onClick: () -> Unit) {
+fun TotalSpentCard(total: Double, budget: Double, safe: Double, showSafe: Boolean = true, onClick: () -> Unit) {
     val on = MaterialTheme.colorScheme.onPrimary
     val ratio = if (budget > 0) (total / budget).toFloat() else 0f
     // The card keeps its purple; the safe-to-spend number is the only thing that carries the state.
@@ -109,16 +109,19 @@ fun TotalSpentCard(total: Double, budget: Double, safe: Double, onClick: () -> U
                 Box(Modifier.fillMaxWidth(ratio.coerceIn(0f, 1f)).fillMaxHeight().background(on))
             }
         }
-        Column(
-            Modifier.fillMaxWidth().background(on.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Safe to spend", color = on, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.width(10.dp))
-                Text(amt(safe), color = safeCol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+        // Optional: gone when he turns it off, or when the month has no income to measure against.
+        if (showSafe) {
+            Column(
+                Modifier.fillMaxWidth().background(on.copy(alpha = 0.14f), RoundedCornerShape(16.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Safe to spend", color = on, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(10.dp))
+                    Text(amt(safe), color = safeCol, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+                Text("Tap to see details", color = on.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
             }
-            Text("Tap to see details", color = on.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
         }
     }
 }

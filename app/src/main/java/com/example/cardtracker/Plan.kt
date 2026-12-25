@@ -466,7 +466,8 @@ private fun SpentDays(lines: List<SpentLine>, fmt: java.time.format.DateTimeForm
 fun SafeDetailContent(
     purchases: List<Purchase>, expenses: List<Expense>, summaries: List<CardSummary>,
     income: List<Income>, recurring: List<Recurring>, onSave: (Income) -> Unit, onDelete: (Income) -> Unit,
-    allPurchases: List<Purchase> = purchases
+    allPurchases: List<Purchase> = purchases,
+    safeLineOn: Boolean = true, onSafeLineChange: (Boolean) -> Unit = {}
 ) {
     val today = LocalDate.now()
     val ym = YearMonth.from(today)
@@ -545,6 +546,13 @@ fun SafeDetailContent(
     }
     OutlinedButton(onClick = { adding = true }, modifier = Modifier.fillMaxWidth()) { Text("+ Add income") }
     Text("Left = income minus everything spent this month (credit, debit, cash).", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Safe to spend line on Home", style = MaterialTheme.typography.titleMedium)
+            Text("Shown on the Home card only when the month has income.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = safeLineOn, onCheckedChange = onSafeLineChange)
+    }
 
     if (adding || edit != null) {
         val init = edit

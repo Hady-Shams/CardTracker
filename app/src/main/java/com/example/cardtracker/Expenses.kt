@@ -152,6 +152,8 @@ fun ExpensesPage(
     var pickMonth by remember { mutableStateOf(false) }
     var showCats by remember { mutableStateOf(false) }
     val ctx0 = LocalContext.current
+    // Held here so the switch on the Safe to spend page shows on the card the moment it is flipped.
+    var safeLineOn by remember { mutableStateOf(Prefs.safeLineHome(ctx0)) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var selDay by remember(ym) { mutableStateOf<Int?>(null) }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
@@ -193,7 +195,11 @@ fun ExpensesPage(
             }
         }
         val safeNow = SafeToSpend.compute(cards, allPurchases, expenses.filter { it.deletedAt == null }, recurring, income, java.time.LocalDate.now())
-        TotalSpentCard(total = total, budget = budget, safe = safeNow.safe, onClick = { showSafe = true })
+        TotalSpentCard(
+            total = total, budget = budget, safe = safeNow.safe,
+            showSafe = safeLineOn && safeNow.income > 0,
+            onClick = { showSafe = true }
+        )
         if (showSafe) androidx.compose.ui.window.Dialog(
             onDismissRequest = { showSafe = false },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
@@ -204,7 +210,11 @@ fun ExpensesPage(
                         Text("Safe to spend", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         TextButton(onClick = { showSafe = false }) { Text("Close") }
                     }
-                    SafeDetailContent(purchases, expenses.filter { it.deletedAt == null }, summaries, income, recurring, onSaveIncome, onDeleteIncome, allPurchases)
+                    SafeDetailContent(
+                        purchases, expenses.filter { it.deletedAt == null }, summaries, income, recurring, onSaveIncome, onDeleteIncome, allPurchases,
+                        safeLineOn = safeLineOn,
+                        onSafeLineChange = { on -> Prefs.setSafeLineHome(ctx0, on); safeLineOn = on }
+                    )
                 }
             }
         }

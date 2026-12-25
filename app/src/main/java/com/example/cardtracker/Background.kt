@@ -30,6 +30,9 @@ object Prefs {
     fun setCashStart(c: Context, v: Double) = p(c).edit().putString("cashStart", v.toString()).apply()
     fun backupPhotos(c: Context): Boolean = p(c).getBoolean("backupPhotos", true)
     fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
+    /** Whether the Home total-spent card carries the Safe to spend line. On unless he turns it off. */
+    fun safeLineHome(c: Context): Boolean = p(c).getBoolean("safeLineHome", true)
+    fun setSafeLineHome(c: Context, v: Boolean) = p(c).edit().putBoolean("safeLineHome", v).apply()
     /** The monthly budget the Plan tab writes. Stored as a float, but older installs may hold a string. */
     /** Colour of a marked item's dot, keyed "P<id>" for a purchase and "E<id>" for an expense. Red until he picks another. */
     fun markColor(c: Context, key: String): Int = p(c).getInt("mark:" + key, MARK_RED)
