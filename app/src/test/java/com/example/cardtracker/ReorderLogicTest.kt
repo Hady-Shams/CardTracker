@@ -97,8 +97,9 @@ class PaidGroupLogicTest {
         // Pay the first month: group 1 is fully settled (1-month purchase done, installment k=0 paid),
         // group 2 still holds the unpaid second installment.
         val after = Calculator.groupPurchases(c, purchases(1, 1))
-        assertEquals(true, after[0].allPaid)
-        assertEquals(false, after[1].allPaid)
+        // The settled statement sinks below the unpaid one.
+        assertEquals(false, after[0].allPaid)
+        assertEquals(true, after[1].allPaid)
 
         // Mark unpaid brings the group back.
         val undone = Calculator.groupPurchases(c, purchases(0, 1))

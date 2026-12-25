@@ -51,7 +51,8 @@ class SmsParserTest {
         val p = Purchase(id = 1, cardId = 1, amount = 300.0, purchaseDate = "2026-01-10", months = 3, paidInstallments = 2, installmentAmount = 100.0)
         val g = Calculator.groupPurchases(card, listOf(p))
         org.junit.Assert.assertEquals(3, g.size)
-        org.junit.Assert.assertEquals(listOf(true, true, false), g.map { it.entries[0].paid })
+        // Unpaid statements come first now, then the settled ones in pay-date order.
+        org.junit.Assert.assertEquals(listOf(false, true, true), g.map { it.entries[0].paid })
         org.junit.Assert.assertEquals(100.0, g[0].entries[0].amount, 0.001)
     }
 

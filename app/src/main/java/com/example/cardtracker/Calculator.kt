@@ -157,8 +157,17 @@ object Calculator {
             val items = list.sortedWith(compareBy({ pEff(it.p) }, { it.p.id }, { it.k }))
             val total = items.sumOf { it.amount }
             val left = items.filter { !it.paid }.sumOf { it.amount }
-            val status = if (items.all { it.paid }) " - paid" else if (items.any { it.paid }) " - remaining ${amt(left)}" else ""
-            Group(d.toString(), "Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", ${amt(total)}$status", items, items.all { it.paid })
+            // Nothing left to pay means the statement is paid, even when a zero-amount entry still
+            // carries an unpaid flag; the tolerance keeps a rounding crumb from holding it open.
+            val settled = left <= 0.005
+            val status = when {
+                settled -> " - paid"
+                items.any { it.paid } -> " - remaining ${amt(left)}"
+                else -> ""
+            }
+            Group(d.toString(), "Due $d: ${items.size} purchase" + (if (items.size == 1) "" else "s") + ", ${amt(total)}$status", items, settled)
         }
+            // Unpaid statements first in pay-date order, then the settled ones, so paying one sinks it.
+            .sortedWith(compareBy({ it.allPaid }, { it.key }))
     }
 }
