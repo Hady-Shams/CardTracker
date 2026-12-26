@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -105,7 +106,7 @@ fun WalletCardVisual(
     rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier,
     footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null,
     statementAmount: String? = null, statementMinimum: String? = null, statementPoints: String? = null,
-    statementLine: String = "", creditText: String = ""
+    statementLine: String = "", statementDueShort: String = "", creditText: String = ""
 ) {
     val c2 = if (c1 == Color(0xFF6D5CFF)) Color(0xFF00C2A8) else Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
@@ -147,24 +148,54 @@ fun WalletCardVisual(
                 Modifier.background(Color(0xFFF7D07A), RoundedCornerShape(14.dp)).clickable { action.second() }.padding(horizontal = 12.dp, vertical = 6.dp)
             ) { Text(action.first, color = Color(0xFF3B2E00), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
         }
-        // The statement the bank sent for this card, once there is one.
+        // The statement the bank sent for this card, once there is one. It starts as one row, so every
+        // card keeps the same height; swiping the row up opens the block and swiping down closes it.
         if (statementAmount != null) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x33FFFFFF)))
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
-                    Text("Statement", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
-                    Text(statementAmount, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            var statementOpen by remember { mutableStateOf(false) }
+            var dragSoFar by remember { mutableStateOf(0f) }
+            Column(
+                Modifier.fillMaxWidth().pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragSoFar = 0f },
+                        onDragCancel = { dragSoFar = 0f },
+                        onDragEnd = {
+                            if (dragSoFar < -24f) statementOpen = true else if (dragSoFar > 24f) statementOpen = false
+                            dragSoFar = 0f
+                        }
+                    ) { _, dy -> dragSoFar += dy }
                 }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Minimum", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
-                    Text(statementMinimum ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text("Points", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
-                    Text(statementPoints ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            ) {
+                if (!statementOpen) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Statement", color = Color(0xFFE8E8EE), fontSize = 10.sp, maxLines = 1)
+                        Spacer(Modifier.width(10.dp))
+                        Text(statementAmount, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        if (statementDueShort.isNotEmpty()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text("\u00B7 due " + statementDueShort, color = Color(0xFFE8E8EE), fontSize = 10.sp, maxLines = 1)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        ChevronIcon(Color(0xFFE8E8EE), right = true, sizeDp = 14)
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                            Text("Statement", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                            Text(statementAmount, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Minimum", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                            Text(statementMinimum ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text("Points", color = Color(0xFFE8E8EE), fontSize = 9.sp, maxLines = 1)
+                            Text(statementPoints ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                    if (statementLine.isNotEmpty()) Text(statementLine, color = Color(0xFFE8E8EE), fontSize = 11.sp, maxLines = 1)
                 }
             }
-            if (statementLine.isNotEmpty()) Text(statementLine, color = Color(0xFFE8E8EE), fontSize = 11.sp, maxLines = 1)
         }
     }
 }
@@ -582,7 +613,10 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
                 statementMinimum = s.card.statementMinimum?.let { amt(it) },
                 statementPoints = s.card.rewardPoints?.let { pointsLabel(it) },
                 statementLine = statementLineOf(s.card),
-                creditText = if (s.card.prepaid > 0) "رصيد مقدّم: " + amt(s.card.prepaid) else "",
+                creditText = if (s.card.prepaid > 0) "Paid ahead: " + amt(s.card.prepaid) else "",
+                statementDueShort = s.card.statementDue?.let {
+                    runCatching { java.time.LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ENGLISH)) }.getOrNull()
+                } ?: "",
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
                 modifier = Modifier.clickable { onEdit(s) }
             )

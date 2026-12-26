@@ -249,6 +249,7 @@ fun AllExpensesPage(
     var archFilter by remember { mutableStateOf(0) }
     var photosOnly by remember { mutableStateOf(false) }
     var category by remember { mutableStateOf<String?>(null) }
+    var catOpen by remember { mutableStateOf(false) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
 
     // Every category that actually appears in the data, in the app's category order.
@@ -341,21 +342,13 @@ fun AllExpensesPage(
                 SelectablePill("Photos", photosOnly) { photosOnly = !photosOnly }
             }
 
-            // Categories: a strip in the same style as the type row, below Filters.
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SelectablePill("All categories", category == null) { category = null }
-                    catChips.forEach { c ->
-                        SelectablePill(c, category == c) { category = if (category == c) null else c }
-                    }
-                }
-                Spacer(Modifier.width(4.dp))
-                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
-                    ChevronIcon(MaterialTheme.colorScheme.onSurfaceVariant, left = true, sizeDp = 16)
+            // Categories: the same collapsible row as the type and marked filters, closed until its chevron opens it.
+            CollapsibleFilterRow(open = catOpen, onOpen = { catOpen = it }, collapsed = {
+                Row { FilterPill(icon = { SlidersIcon(MaterialTheme.colorScheme.onSurface, 16) }, label = category ?: "All categories") { catOpen = true } }
+            }) {
+                SelectablePill("All categories", category == null) { category = null }
+                catChips.forEach { c ->
+                    SelectablePill(c, category == c) { category = if (category == c) null else c }
                 }
             }
 
