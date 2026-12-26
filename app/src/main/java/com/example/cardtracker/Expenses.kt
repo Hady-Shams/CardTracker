@@ -171,14 +171,9 @@ fun ExpensesPage(
 
     // Merchants: the same month, cut by merchant. Names that were merged count as the one name they
     // were merged into, the way the learned rules already treat them.
-    val mergeTargets = parseMerges(Prefs.ruleMerges(ctx0))
-        .flatMap { r -> r.members.map { Prefs.ruleKey(it.name) to r.target } }.toMap()
-    fun merchantOf(raw: String): String {
-        val name = raw.trim().ifBlank { "No merchant" }
-        return mergeTargets[Prefs.ruleKey(name)] ?: name
-    }
-    val merchants = (mp.map { merchantOf(it.description) to (it.amount - it.refunded) } +
-        me.map { merchantOf(it.merchant) to it.amount }).groupBy { it.first }
+    val mergeTargets = mergeTargetsOf(ctx0)
+    val merchants = (mp.map { merchantGroupOf(it.description, mergeTargets) to (it.amount - it.refunded) } +
+        me.map { merchantGroupOf(it.merchant, mergeTargets) to it.amount }).groupBy { it.first }
         .map { it.key to it.value.sumOf { p -> p.second } }.filter { it.second > 0 }.sortedByDescending { it.second }
     val slices = if (donutMerchants) merchants else cat
 
@@ -495,24 +490,10 @@ fun ExpensesPage(
         ym, purchases, expenses, onSetCategory, onAssignMerchant, onRenameCategory, onRemoveCategory,
         onSwitchMode = { donutMerchants = true; Prefs.setDonutMerchants(ctx0, true) }
     ) { showCats = false }
-    if (showCats && donutMerchants) androidx.compose.ui.window.Dialog(
-        onDismissRequest = { showCats = false },
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Merchants", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-                    DonutModeToggle(true) { on -> donutMerchants = on; Prefs.setDonutMerchants(ctx0, on) }
-                    TextButton(onClick = { showCats = false }) { Text("Close") }
-                }
-                LearnedMerchantsPage()
-            }
-        }
-    }
+    if (showCats && donutMerchants) MerchantsScreen(
+        ym, purchases, expenses,
+        onSwitchMode = { donutMerchants = false; Prefs.setDonutMerchants(ctx0, false) }
+    ) { showCats = false }
     if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false }, onHistory = { pickMonth = false; onOpenAllExpenses() })
 }
 
@@ -990,4 +971,14 @@ fun DonutModeToggle(merchants: Boolean, onChange: (Boolean) -> Unit) {
             }
         }
     }
+}
+
+/** Which name each merged merchant now belongs to, keyed by the merchant key. */
+fun mergeTargetsOf(ctx: android.content.Context): Map<String, String> =
+    parseMerges(Prefs.ruleMerges(ctx)).flatMap { r -> r.members.map { Prefs.ruleKey(it.name) to r.target } }.toMap()
+
+/** The merchant a name belongs to: a merged name reads as the name it was merged into. */
+fun merchantGroupOf(raw: String, targets: Map<String, String>): String {
+    val name = raw.trim().ifBlank { "No merchant" }
+    return targets[Prefs.ruleKey(name)] ?: name
 }

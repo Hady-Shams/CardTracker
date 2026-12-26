@@ -232,3 +232,93 @@ fun CategoriesScreen(
         }
     }
 }
+
+/** The month cut by merchant, shaped like the categories page: one card per merchant, tap for its items. */
+@Composable
+fun MerchantsScreen(
+    ym: YearMonth, purchases: List<Purchase>, expenses: List<Expense>,
+    onSwitchMode: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    val ctx = LocalContext.current
+    var open by remember { mutableStateOf<String?>(null) }
+    val targets = mergeTargetsOf(ctx)
+    val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
+    val me = expenses.filter { ymOf(it.date) == ym }
+    val ymLast = ym.minusMonths(1)
+    val mpLast = purchases.filter { ymOf(it.purchaseDate) == ymLast }
+    val meLast = expenses.filter { ymOf(it.date) == ymLast }
+
+    fun totalsOf(ps: List<Purchase>, es: List<Expense>): Map<String, Double> =
+        (ps.map { merchantGroupOf(it.description, targets) to (it.amount - it.refunded) } +
+            es.map { merchantGroupOf(it.merchant, targets) to it.amount })
+            .groupBy { it.first }.map { (k, v) -> k to v.sumOf { it.second } }.toMap()
+    fun countsOf(ps: List<Purchase>, es: List<Expense>): Map<String, Int> =
+        (ps.map { merchantGroupOf(it.description, targets) } + es.map { merchantGroupOf(it.merchant, targets) })
+            .groupingBy { it }.eachCount()
+
+    val now = totalsOf(mp, me)
+    val last = totalsOf(mpLast, meLast)
+    val counts = countsOf(mp, me)
+    val list = now.entries.sortedByDescending { it.value }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(open ?: "Merchants", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    onSwitchMode?.let { switch -> DonutModeToggle(true) { on -> if (!on) switch() } }
+                    TextButton(onClick = { if (open != null) open = null else onDismiss() }) { Text(if (open != null) "Back" else "Close") }
+                }
+                if (open == null) {
+                    Text("Tap a merchant to see its items this month.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (list.isEmpty()) Text("No spending this month.")
+                    list.forEach { (m, v) ->
+                        val lastV = last[m] ?: 0.0
+                        val frac = if (lastV > 0) v / lastV else 0.0
+                        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(18.dp)).padding(12.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(14.dp).background(merchantColor(m), RoundedCornerShape(7.dp)))
+                                Column(Modifier.weight(1f).padding(horizontal = 12.dp).clickable { open = m }) {
+                                    Text(m, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text("${counts[m] ?: 0} items this month", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text(amtShort(v), fontWeight = FontWeight.Bold, modifier = Modifier.clickable { open = m })
+                                Text("  >", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { open = m })
+                            }
+                            Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { frac.toFloat().coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.secondary, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                )
+                                Text("Last month: ${amtShort(lastV)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                } else {
+                    val m = open!!
+                    data class MRow(val title: String, val date: String, val kind: String, val amount: Double)
+                    val rows = (mp.filter { merchantGroupOf(it.description, targets) == m }
+                        .map { MRow(it.description.ifBlank { "No merchant" }, it.purchaseDate, "Credit", it.amount - it.refunded) } +
+                        me.filter { merchantGroupOf(it.merchant, targets) == m }
+                            .map { MRow(it.merchant.ifBlank { "No merchant" }, it.date, it.type.lowercase().replaceFirstChar { c -> c.uppercase() }, it.amount) })
+                        .sortedByDescending { it.date }
+                    if (rows.isEmpty()) Text("No items this month.")
+                    rows.forEach { r ->
+                        Row(
+                            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(r.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(r.date + " | " + r.kind, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(amt(r.amount), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

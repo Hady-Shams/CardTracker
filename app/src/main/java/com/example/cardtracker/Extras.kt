@@ -277,7 +277,7 @@ fun SettingsDialog(
         if (ok) { Prefs.setReminders(ctx, true); reminders = true; Reminders.schedule(ctx) }
         else toast("Notifications are not allowed, reminders stay off")
     }
-    var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 4 Apps to read, 5 SMS senders
+    var rulesPage by remember { mutableStateOf(0) }   // 0 Settings, 1 App Rules, 2 Message Learner, 3 Categories Rules, 4 Apps to read, 5 SMS senders, 6 Merchants Rules
     var learnerScope by remember { mutableStateOf<String?>(null) }
     var backTo by remember { mutableStateOf(1) }
     // Tell the host when a sub-page is open, so it can hide the bottom bar the way a full page does.
@@ -285,11 +285,14 @@ fun SettingsDialog(
     androidx.activity.compose.BackHandler(enabled = rulesPage != 0) {
         rulesPage = when {
             rulesPage == 2 -> backTo
+            rulesPage == 3 || rulesPage == 6 -> 1
             else -> 0
         }
     }
-    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }, 16.dp) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }) }
+    if (rulesPage == 1) FullScreen("App Rules", { rulesPage = 0 }, 16.dp) { AppRulesPage({ learnerScope = null; backTo = 1; rulesPage = 2 }, { rulesPage = 3 }, { rulesPage = 6 }) }
     else if (rulesPage == 2) FullScreen("Message Learner", { rulesPage = backTo }, 16.dp) { MessageLearnerPage(toast, learnerScope, learnerScope != null) }
+    else if (rulesPage == 3) FullScreen("Categories Rules", { rulesPage = 1 }, 16.dp) { LearnedMerchantsPage() }
+    else if (rulesPage == 6) FullScreen("Merchants Rules", { rulesPage = 1 }, 16.dp) { MerchantsRulesPage() }
     else if (rulesPage == 4) FullScreen("Apps to read", { rulesPage = 0 }, 16.dp) { AppsToReadPage(toast) { src -> learnerScope = src; backTo = 4; rulesPage = 2 } }
     else if (rulesPage == 5) FullScreen("SMS senders", { rulesPage = 0 }, 16.dp) { SmsSendersPage(toast, { src -> learnerScope = src; backTo = 5; rulesPage = 2 }, onPickSms) }
     else FullScreen("Settings", onClose) {

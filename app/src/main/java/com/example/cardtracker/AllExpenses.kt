@@ -470,7 +470,7 @@ private fun FilterPill(icon: @Composable () -> Unit, label: String, onClick: () 
 
 /** One type chip: All, Credit, Debit or Cash. */
 @Composable
-private fun SelectablePill(label: String, selected: Boolean, onClick: () -> Unit) {
+fun SelectablePill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.clip(RoundedCornerShape(22.dp))
             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
