@@ -160,7 +160,8 @@ fun WalletCardVisual(
                         onDragStart = { dragSoFar = 0f },
                         onDragCancel = { dragSoFar = 0f },
                         onDragEnd = {
-                            if (dragSoFar < -24f) statementOpen = true else if (dragSoFar > 24f) statementOpen = false
+                            // Down opens, up closes.
+                            if (dragSoFar > 24f) statementOpen = true else if (dragSoFar < -24f) statementOpen = false
                             dragSoFar = 0f
                         }
                     ) { _, dy -> dragSoFar += dy }
@@ -176,7 +177,10 @@ fun WalletCardVisual(
                             Text("\u00B7 due " + statementDueShort, color = Color(0xFFE8E8EE), fontSize = 10.sp, maxLines = 1)
                         }
                         Spacer(Modifier.weight(1f))
-                        ChevronIcon(Color(0xFFE8E8EE), right = true, sizeDp = 14)
+                        // Tap the chevron to open; it stays in the open block and closes it again.
+                        Box(Modifier.size(24.dp).clickable { statementOpen = true }, contentAlignment = Alignment.Center) {
+                            ChevronIcon(Color(0xFFE8E8EE), right = true, sizeDp = 14)
+                        }
                     }
                 } else {
                     Row(Modifier.fillMaxWidth()) {
@@ -193,7 +197,12 @@ fun WalletCardVisual(
                             Text(statementPoints ?: "-", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
-                    if (statementLine.isNotEmpty()) Text(statementLine, color = Color(0xFFE8E8EE), fontSize = 11.sp, maxLines = 1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(statementLine, color = Color(0xFFE8E8EE), fontSize = 11.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        Box(Modifier.size(24.dp).clickable { statementOpen = false }, contentAlignment = Alignment.Center) {
+                            ChevronIcon(Color(0xFFE8E8EE), right = true, sizeDp = 14)
+                        }
+                    }
                 }
             }
         }

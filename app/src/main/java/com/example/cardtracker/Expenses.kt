@@ -270,7 +270,7 @@ fun ExpensesPage(
         M3Card(Modifier.fillMaxWidth().clickable { showCats = true }, shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("By category", fontWeight = FontWeight.Bold)
+                    Text("By Category", fontWeight = FontWeight.Bold)
                     if (cat.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
                     cat.take(6).forEachIndexed { i, (n, v) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
