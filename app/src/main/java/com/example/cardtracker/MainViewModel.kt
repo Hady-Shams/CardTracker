@@ -493,8 +493,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (fee > 0) fid = db.purchaseDao().insertIgnore(Purchase(cardId = fromCredit.id, amount = fee, purchaseDate = today, description = "Card bill fee - ${card.label}", months = 1, category = "Fees"))
             db.transferDao().insert(Transfer(fromRef = "C:" + fromCredit.id, toRef = "C:" + card.id, amount = amount, fee = fee, date = today, note = "Card bill", purchaseId = pid.toInt(), feePurchaseId = fid?.toInt()))
         }
-        val extra = (amount - netDue).coerceAtLeast(0.0)
-        val updated = card.copy(prepaid = card.prepaid + extra, dueOverride = null, owedOverride = null)
+        // netDue already has the card's existing credit taken off it, so that credit is spent by this
+        // payment: the new credit is what is left of the overpayment after it, never a negative one.
+        val updated = card.copy(
+            prepaid = Calculator.creditAfterPayment(amount, netDue, card.prepaid),
+            dueOverride = null, owedOverride = null
+        )
         if (updated != card) db.cardDao().update(updated)
         db.purchaseDao().updateAll(items.map { it.copy(paidInstallments = it.paidInstallments + 1) })
     }

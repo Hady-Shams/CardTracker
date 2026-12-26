@@ -105,7 +105,7 @@ fun WalletCardVisual(
     rightLabel: String, rightValue: String, ratio: Float?, footer: String, c1: Color, modifier: Modifier = Modifier,
     footer2: String = "", footer2Color: Color = Color(0xFFE8E8EE), action: Pair<String, () -> Unit>? = null,
     statementAmount: String? = null, statementMinimum: String? = null, statementPoints: String? = null,
-    statementLine: String = ""
+    statementLine: String = "", creditText: String = ""
 ) {
     val c2 = if (c1 == Color(0xFF6D5CFF)) Color(0xFF00C2A8) else Color(c1.red * 0.45f, c1.green * 0.45f, c1.blue * 0.45f, 1f)
     Column(
@@ -131,6 +131,8 @@ fun WalletCardVisual(
                 Text(rightValue, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
             }
         }
+        // Overpayment credit sitting on the card: shown only when there is some.
+        if (creditText.isNotEmpty()) Text(creditText, color = Color(0xFFE8E8EE), fontSize = 10.sp, maxLines = 1)
         if (ratio != null) {
             Box(Modifier.fillMaxWidth().height(8.dp).background(Color(0x55000000), RoundedCornerShape(4.dp))) {
                 Box(Modifier.fillMaxWidth(ratio.coerceIn(0.02f, 1f)).height(8.dp).background(Color(0xFFF7D07A), RoundedCornerShape(4.dp)))
@@ -580,6 +582,7 @@ fun CreditCarousel(list: List<CardSummary>, selected: Int, today: java.time.Loca
                 statementMinimum = s.card.statementMinimum?.let { amt(it) },
                 statementPoints = s.card.rewardPoints?.let { pointsLabel(it) },
                 statementLine = statementLineOf(s.card),
+                creditText = if (s.card.prepaid > 0) "رصيد مقدّم: " + amt(s.card.prepaid) else "",
                 c1 = s.card.color?.let { Color(it) } ?: Color(CREDIT_GRADS[i % CREDIT_GRADS.size]),
                 modifier = Modifier.clickable { onEdit(s) }
             )

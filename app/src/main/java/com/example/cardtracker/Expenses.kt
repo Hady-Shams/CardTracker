@@ -540,7 +540,7 @@ fun ExpenseDialog(initial: Expense?, defaultType: String, presetDebitId: Int? = 
                         CategoryPicker(cat) { cat = it }
                         NoteField(note) { note = it }
                         PhotoField(photo) { photo = it }
-                        if (initial == null) {
+                        if (initial == null && RECEIPT_SCAN_BUTTON) {
                             OutlinedButton(onClick = {
                                 val ph = photo
                                 if (ph == null) scanMsg = "Add a receipt photo first, then scan it"

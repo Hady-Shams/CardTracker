@@ -964,6 +964,10 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
+                    if (s.card.prepaid > 0) Text(
+                        "Lower than the statement because an earlier overpayment left ${amt(s.card.prepaid)} as credit on this card.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     Text("Pay from", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         androidx.compose.material3.FilterChip(payer == "none", { payer = "none" }, { Text("None") })
@@ -1720,6 +1724,7 @@ fun CardDialog(
                             },
                             autoImport = auto,
                             color = cardColor,
+                            prepaid = initial?.prepaid ?: 0.0,
                             statementAmount = initial?.statementAmount,
                             statementMinimum = initial?.statementMinimum,
                             statementDue = initial?.statementDue,

@@ -102,6 +102,20 @@ class NewFeaturesTest {
         assertNull(merchant)
     }
 
+    // ---- credit left after Mark paid ----
+    @Test
+    fun creditAfterPaymentDoesNotDoubleCountOldCredit() {
+        // His case: statement 6164.58, credit 13.02, so the dialog prefilled 6151.56; he paid 6165.
+        val netDue = 6164.58 - 13.02
+        assertEquals(0.42, Calculator.creditAfterPayment(6165.0, netDue, 13.02), 0.001)
+        // Paying exactly the prefill keeps no credit.
+        assertEquals(0.0, Calculator.creditAfterPayment(netDue, netDue, 13.02), 0.001)
+        // Part payment leaves no credit, never a negative one.
+        assertEquals(0.0, Calculator.creditAfterPayment(1000.0, netDue, 13.02), 0.001)
+        // No old credit: the whole overpayment stays.
+        assertEquals(13.44, Calculator.creditAfterPayment(6165.0, 6151.56, 0.0), 0.001)
+    }
+
     // ---- statement date: "Move to next" ----
     @Test
     fun statementMoveGoesExactlyOneMonthLater() {

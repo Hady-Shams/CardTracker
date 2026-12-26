@@ -6,6 +6,9 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
+/** The Scan receipt button is hidden for now. The reader below is kept as it is for when it is fixed. */
+const val RECEIPT_SCAN_BUTTON = false
+
 /** On-device receipt OCR (ML Kit bundled model). Everything is guarded: any failure returns null. */
 object ReceiptOcr {
     fun recognize(ctx: Context, bitmap: Bitmap, onDone: (String?) -> Unit) {

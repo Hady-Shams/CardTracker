@@ -68,6 +68,13 @@ object Calculator {
         return pay
     }
 
+    /**
+     * Credit left on the card after a payment. netDue already has the card's existing credit taken
+     * off it, so that credit is spent by this payment and only the rest of the overpayment is new.
+     */
+    fun creditAfterPayment(amount: Double, netDue: Double, prepaid: Double): Double =
+        ((amount - netDue) - prepaid).coerceAtLeast(0.0)
+
     /** A statement date that puts the purchase in the next statement, so its pay date moves one month on. */
     fun nextStatementDate(card: Card, d: LocalDate): LocalDate = statementClose(card, d).plusDays(1)
 

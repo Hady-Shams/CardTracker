@@ -248,7 +248,12 @@ fun AllExpensesPage(
     // 0 = no archived filter, 1 = archived only, 2 = unarchived only.
     var archFilter by remember { mutableStateOf(0) }
     var photosOnly by remember { mutableStateOf(false) }
+    var category by remember { mutableStateOf<String?>(null) }
     var paletteFor by remember { mutableStateOf<String?>(null) }
+
+    // Every category that actually appears in the data, in the app's category order.
+    val presentCats = txs.map { it.category.ifBlank { "Other" } }.distinct()
+    val catChips = Prefs.categories(ctx).filter { it in presentCats } + presentCats.filter { it !in Prefs.categories(ctx) }.sorted()
 
     val markedRows = txs.filter { histMarked(it) }
     val markedTotal = markedRows.size
@@ -261,7 +266,8 @@ fun AllExpensesPage(
             (histMarked(t) && (markColour == null || (markColors[histKey(t)] ?: MARK_RED) == markColour))
         val archOk = when (archFilter) { 1 -> t.isArchived(); 2 -> !t.isArchived(); else -> true }
         val photoOk = !photosOnly || t.hasPhoto()
-        (type == "ALL" || t.type == type) && colourOk && archOk && photoOk && (
+        val catOk = category == null || t.category.ifBlank { "Other" } == category
+        (type == "ALL" || t.type == type) && colourOk && archOk && photoOk && catOk && (
             s.isEmpty() || t.title.lowercase().contains(s) || t.category.lowercase().contains(s) ||
                 historyFilterLabel(t.type).lowercase().contains(s) || t.date.contains(s) ||
                 money(t.amount).contains(s)
@@ -333,6 +339,24 @@ fun AllExpensesPage(
                 SelectablePill("Archived", archFilter == 1) { archFilter = if (archFilter == 1) 0 else 1 }
                 SelectablePill("Unarchived", archFilter == 2) { archFilter = if (archFilter == 2) 0 else 2 }
                 SelectablePill("Photos", photosOnly) { photosOnly = !photosOnly }
+            }
+
+            // Categories: a strip in the same style as the type row, below Filters.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SelectablePill("All categories", category == null) { category = null }
+                    catChips.forEach { c ->
+                        SelectablePill(c, category == c) { category = if (category == c) null else c }
+                    }
+                }
+                Spacer(Modifier.width(4.dp))
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    ChevronIcon(MaterialTheme.colorScheme.onSurfaceVariant, left = true, sizeDp = 16)
+                }
             }
 
             Text(
