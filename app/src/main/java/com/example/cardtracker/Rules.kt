@@ -257,7 +257,7 @@ fun MessageLearnerPage(toast: (String) -> Unit, initialSource: String? = null, a
 data class MergeMember(val name: String, val oldCategory: String)
 data class MergeRecord(val target: String, val date: String, val members: List<MergeMember>)
 
-private fun parseMerges(s: String): List<MergeRecord> = try {
+fun parseMerges(s: String): List<MergeRecord> = try {
     val a = org.json.JSONArray(s)
     (0 until a.length()).map { i ->
         val o = a.getJSONObject(i)
@@ -293,8 +293,9 @@ fun LearnedMerchantsPage() {
     var editKey by remember { mutableStateOf<String?>(null) }
     var lastDeleted by remember { mutableStateOf<Pair<String, String>?>(null) }
     var merging by remember { mutableStateOf(false) }
-    var collapsed by remember { mutableStateOf(setOf<String>()) }
-    var mergedOpen by remember { mutableStateOf(true) }
+    // Every section starts closed on each visit to the page; tapping a header opens it. Nothing is remembered.
+    var opened by remember { mutableStateOf(setOf<String>()) }
+    var mergedOpen by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     val picked = remember { mutableStateListOf<String>() }
     // The merged name starts as the first ticked name and stops following it once he types his own.
@@ -344,9 +345,9 @@ fun LearnedMerchantsPage() {
     // ----- one section per category -----
     if (merchants.isEmpty()) Text("No rules yet", style = MaterialTheme.typography.bodySmall)
     merchants.entries.groupBy { it.value }.toSortedMap().forEach { (cat, rows) ->
-        val open = cat !in collapsed
+        val open = cat in opened
         Row(
-            Modifier.fillMaxWidth().clickable { collapsed = if (open) collapsed + cat else collapsed - cat }.padding(vertical = 8.dp),
+            Modifier.fillMaxWidth().clickable { opened = if (open) opened - cat else opened + cat }.padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(if (open) "\u25BE" else "\u25B8", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

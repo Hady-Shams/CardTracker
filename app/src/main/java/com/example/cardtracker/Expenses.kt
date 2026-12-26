@@ -154,6 +154,7 @@ fun ExpensesPage(
     val ctx0 = LocalContext.current
     // Held here so the switch on the Safe to spend page shows on the card the moment it is flipped.
     var safeLineOn by remember { mutableStateOf(Prefs.safeLineHome(ctx0)) }
+    var donutMerchants by remember { mutableStateOf(Prefs.donutMerchants(ctx0)) }
     var collapsed by remember { mutableStateOf(setOf<String>()) }
     var selDay by remember(ym) { mutableStateOf<Int?>(null) }
     val mp = purchases.filter { ymOf(it.purchaseDate) == ym }
@@ -167,6 +168,19 @@ fun ExpensesPage(
     val cat = (mp.map { (it.category?.takeIf { c -> c.isNotBlank() } ?: "Other") to (it.amount - it.refunded) } +
         me.map { it.category.ifBlank { "Other" } to it.amount }).groupBy { it.first }
         .map { it.key to it.value.sumOf { p -> p.second } }.filter { it.second > 0 }.sortedByDescending { it.second }
+
+    // Merchants: the same month, cut by merchant. Names that were merged count as the one name they
+    // were merged into, the way the learned rules already treat them.
+    val mergeTargets = parseMerges(Prefs.ruleMerges(ctx0))
+        .flatMap { r -> r.members.map { Prefs.ruleKey(it.name) to r.target } }.toMap()
+    fun merchantOf(raw: String): String {
+        val name = raw.trim().ifBlank { "No merchant" }
+        return mergeTargets[Prefs.ruleKey(name)] ?: name
+    }
+    val merchants = (mp.map { merchantOf(it.description) to (it.amount - it.refunded) } +
+        me.map { merchantOf(it.merchant) to it.amount }).groupBy { it.first }
+        .map { it.key to it.value.sumOf { p -> p.second } }.filter { it.second > 0 }.sortedByDescending { it.second }
+    val slices = if (donutMerchants) merchants else cat
 
     val all = (mp.map { p ->
         Tx(p.description.ifBlank { "No merchant" }, "CREDIT", p.purchaseDate, p.amount - p.refunded, p.category ?: "", p, null)
@@ -270,26 +284,30 @@ fun ExpensesPage(
         M3Card(Modifier.fillMaxWidth().clickable { showCats = true }, shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("By Category", fontWeight = FontWeight.Bold)
-                    if (cat.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
-                    cat.take(6).forEachIndexed { i, (n, v) ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (donutMerchants) "By Merchant" else "By Category", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        DonutModeToggle(donutMerchants) { on -> donutMerchants = on; Prefs.setDonutMerchants(ctx0, on) }
+                    }
+                    if (slices.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
+                    slices.take(6).forEachIndexed { i, (n, v) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(10.dp).background(catColor(ctx0, n, Prefs.categories(ctx0)), RoundedCornerShape(5.dp)))
-                            Text("  $n", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Box(Modifier.size(10.dp).background(if (donutMerchants) merchantColor(n) else catColor(ctx0, n, Prefs.categories(ctx0)), RoundedCornerShape(5.dp)))
+                            Text("  $n", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
                             Text(amtShort(v), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-                val sum = cat.take(6).sumOf { it.second }
+                val sum = slices.take(6).sumOf { it.second }
                 androidx.compose.foundation.layout.Spacer(Modifier.width(16.dp))
                 Canvas(Modifier.size(104.dp)) {
                     var a = -90f
                     val sw0 = 16.dp.toPx()
                     val inset = sw0 / 2f
-                    cat.take(6).forEachIndexed { i, (_, v) ->
+                    slices.take(6).forEachIndexed { i, (_, v) ->
                         val sw = if (sum > 0) (v / sum * 360).toFloat() else 0f
                         drawArc(
-                            catColor(ctx0, cat[i].first, Prefs.categories(ctx0)), a + 1, (sw - 2).coerceAtLeast(0.5f), false,
+                            if (donutMerchants) merchantColor(slices[i].first) else catColor(ctx0, slices[i].first, Prefs.categories(ctx0)),
+                            a + 1, (sw - 2).coerceAtLeast(0.5f), false,
                             topLeft = Offset(inset, inset), size = Size(size.width - sw0, size.height - sw0),
                             style = Stroke(width = sw0, cap = StrokeCap.Butt)
                         )
@@ -920,6 +938,29 @@ fun SwipeTxRow(flagged: Boolean, onClick: () -> Unit, onTrash: (() -> Unit)? = n
                 androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
             }
             content()
+        }
+    }
+}
+
+/** A stable colour per merchant name, from the same palette the categories use. */
+fun merchantColor(name: String): Color = CAT_COLORS[Math.floorMod(name.lowercase().hashCode(), CAT_COLORS.size)]
+
+/** The small two-way switch on the donut card: Categories | Merchants. */
+@Composable
+private fun DonutModeToggle(merchants: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        listOf(false to "Categories", true to "Merchants").forEach { (mode, label) ->
+            val on = mode == merchants
+            Box(
+                Modifier.clip(RoundedCornerShape(14.dp))
+                    .background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .clickable { onChange(mode) }.padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    label, style = MaterialTheme.typography.labelSmall,
+                    color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

@@ -30,6 +30,9 @@ object Prefs {
     fun setCashStart(c: Context, v: Double) = p(c).edit().putString("cashStart", v.toString()).apply()
     fun backupPhotos(c: Context): Boolean = p(c).getBoolean("backupPhotos", true)
     fun setBackupPhotos(c: Context, v: Boolean) = p(c).edit().putBoolean("backupPhotos", v).apply()
+    /** Which way the Expenses donut cuts the month: false = categories, true = merchants. */
+    fun donutMerchants(c: Context): Boolean = p(c).getBoolean("donutMerchants", false)
+    fun setDonutMerchants(c: Context, v: Boolean) = p(c).edit().putBoolean("donutMerchants", v).apply()
     /** Whether the Home total-spent card carries the Safe to spend line. On unless he turns it off. */
     fun safeLineHome(c: Context): Boolean = p(c).getBoolean("safeLineHome", true)
     fun setSafeLineHome(c: Context, v: Boolean) = p(c).edit().putBoolean("safeLineHome", v).apply()
