@@ -64,6 +64,7 @@ fun CategoriesScreen(
     onSetCategory: (Purchase?, Expense?, String, Boolean) -> Unit,
     onAssignMerchant: (String, String) -> Unit,
     onRename: (String, String) -> Unit, onRemove: (String) -> Unit,
+    onSwitchMode: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -87,6 +88,7 @@ fun CategoriesScreen(
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(if (sortMode) "Sort 'Other' by merchant" else open ?: "Categories", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    onSwitchMode?.let { switch -> DonutModeToggle(false) { on -> if (on) switch() } }
                     TextButton(onClick = { if (sortMode) sortMode = false else if (open != null) open = null else onDismiss() }) { Text(if (sortMode || open != null) "Back" else "Close") }
                 }
                 if (sortMode) {

@@ -282,12 +282,17 @@ fun ExpensesPage(
         }
         // categories
         M3Card(Modifier.fillMaxWidth().clickable { showCats = true }, shape = RoundedCornerShape(26.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // The title keeps the full width; the switch sits at the card's right edge on its line.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (donutMerchants) "By Merchant" else "By Category", fontWeight = FontWeight.Bold,
+                        maxLines = 1, modifier = Modifier.weight(1f)
+                    )
+                    DonutModeToggle(donutMerchants) { on -> donutMerchants = on; Prefs.setDonutMerchants(ctx0, on) }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (donutMerchants) "By Merchant" else "By Category", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        DonutModeToggle(donutMerchants) { on -> donutMerchants = on; Prefs.setDonutMerchants(ctx0, on) }
-                    }
                     if (slices.isEmpty()) Text("No spending this month", style = MaterialTheme.typography.bodySmall)
                     slices.take(6).forEachIndexed { i, (n, v) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -313,6 +318,7 @@ fun ExpensesPage(
                         )
                         a += sw
                     }
+                }
                 }
             }
         }
@@ -485,7 +491,28 @@ fun ExpensesPage(
         }
         androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
-    if (showCats) CategoriesScreen(ym, purchases, expenses, onSetCategory, onAssignMerchant, onRenameCategory, onRemoveCategory) { showCats = false }
+    if (showCats && !donutMerchants) CategoriesScreen(
+        ym, purchases, expenses, onSetCategory, onAssignMerchant, onRenameCategory, onRemoveCategory,
+        onSwitchMode = { donutMerchants = true; Prefs.setDonutMerchants(ctx0, true) }
+    ) { showCats = false }
+    if (showCats && donutMerchants) androidx.compose.ui.window.Dialog(
+        onDismissRequest = { showCats = false },
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Merchants", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+                    DonutModeToggle(true) { on -> donutMerchants = on; Prefs.setDonutMerchants(ctx0, on) }
+                    TextButton(onClick = { showCats = false }) { Text("Close") }
+                }
+                LearnedMerchantsPage()
+            }
+        }
+    }
     if (pickMonth) MonthPickerDialog(ym, onPick = { ym = it; pickMonth = false }, onDismiss = { pickMonth = false }, onHistory = { pickMonth = false; onOpenAllExpenses() })
 }
 
@@ -947,7 +974,7 @@ fun merchantColor(name: String): Color = CAT_COLORS[Math.floorMod(name.lowercase
 
 /** The small two-way switch on the donut card: Categories | Merchants. */
 @Composable
-private fun DonutModeToggle(merchants: Boolean, onChange: (Boolean) -> Unit) {
+fun DonutModeToggle(merchants: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         listOf(false to "Categories", true to "Merchants").forEach { (mode, label) ->
             val on = mode == merchants

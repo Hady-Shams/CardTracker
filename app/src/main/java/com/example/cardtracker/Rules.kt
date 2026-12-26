@@ -170,14 +170,12 @@ private fun RulesNavRow(title: String, sub: String, onOpen: () -> Unit) {
     HorizontalDivider()
 }
 
-/** The App Rules page: two rows, each opens its own page. */
+/** The App Rules page. The merchants page opens from the donut card on Expenses, not from here. */
 @Composable
-fun AppRulesPage(onOpenLearner: () -> Unit, onOpenMerchants: () -> Unit) {
+fun AppRulesPage(onOpenLearner: () -> Unit) {
     val ctx = LocalContext.current
     val nRules = SmsRules.load(ctx).size
-    val nMerch = Prefs.rules(ctx).size
     RulesNavRow("Message Learner", "Teach the app what bank messages mean ($nRules taught)", onOpenLearner)
-    RulesNavRow("Merchants Categories ($nMerch)", "Merchant = category the app remembered", onOpenMerchants)
 }
 
 /** Message Learner: teach a message for one app, one sender, or for any message. */
