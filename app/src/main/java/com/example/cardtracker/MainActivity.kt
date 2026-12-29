@@ -213,7 +213,6 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
     var expenseLocked by remember { mutableStateOf(false) }   // Add expense pressed inside a Debit/Cash card: no card picker
     var showDebitDialog by remember { mutableStateOf(false) }
     var editingDebit by remember { mutableStateOf<DebitCard?>(null) }
-    var importDebitMode by remember { mutableStateOf(false) }
     var hdrTarget by remember { mutableStateOf<String?>(null) }
     var hdrVer by remember { mutableStateOf(0) }
     fun hdrModeOf(k: String): Int { hdrVer; return Prefs.hdrMode(ctx, k) }
@@ -1170,9 +1169,8 @@ fun App(vm: MainViewModel = viewModel(), onLockChanged: (Boolean) -> Unit = {}, 
         PickMessagesDialog(
             sender = sender,
             messages = msgs,
-            cards = if (importDebitMode) emptyList() else cards,
-            debitCards = if (importDebitMode) debitCards else emptyList(),
-            debitMode = importDebitMode,
+            cards = cards,
+            debitCards = debitCards,
             onBack = { vm.closePick() },
             onImport = { card, picked -> vm.importSelected(card, picked) },
             onImportDebit = { card, picked -> vm.importSelectedDebit(card, picked) }

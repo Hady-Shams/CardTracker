@@ -246,6 +246,11 @@ fun TransferDialog(
                         Text("To cash", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Chips(listOf("CASH"), to) { to = it }
                     }
+                    val invTo = toOptionsFor(from).filter { it.startsWith("I:") }
+                    if (invTo.isNotEmpty()) {
+                        Text("To Invest", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Chips(invTo, to) { to = it }
+                    }
                 } else {
                     Text(if (lockFrom) "To a debit card" else "To", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val pickTo: (String) -> Unit = { to = it }
@@ -253,7 +258,8 @@ fun TransferDialog(
                     val headedTo = toCredits.isNotEmpty() && toDebits.isNotEmpty()
                     ChipGroup(if (headedTo) "Credit" else null, toCredits, to, pickTo)
                     ChipGroup(if (headedTo) "Debit" else null, toDebits, to, pickTo)
-                    ChipGroup(null, toOther, to, pickTo)
+                    ChipGroup(null, toOther.filter { it == "CASH" }, to, pickTo)
+                    ChipGroup("Invest", toOther.filter { it.startsWith("I:") }, to, pickTo)
                 }
                 Field("Amount", amount, KeyboardType.Decimal) { amount = it }
                 if (initial == null && from == "CASH" && amt != null && amt > 0 && amt > cashBalance)

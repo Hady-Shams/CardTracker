@@ -141,7 +141,7 @@ fun UpcomingPage(items: List<UpcomingItem>, today: LocalDate, past: List<Upcomin
             Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Upcoming", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                        Text(if (previous) "Previous" else "Upcoming", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         TextButton(onClick = onClose) { Text("Close") }
                     }
                     UpcomingSwitch(previous) { previous = it }

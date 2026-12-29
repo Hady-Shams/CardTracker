@@ -95,18 +95,19 @@ fun PickMessagesDialog(
     messages: List<SmsMsg>,
     cards: List<Card>,
     debitCards: List<DebitCard> = emptyList(),
-    debitMode: Boolean = false,
     onBack: () -> Unit,
     onImport: (Card, List<SmsMsg>) -> Unit,
     onImportDebit: ((DebitCard, List<SmsMsg>) -> Unit)? = null
 ) {
     val selected = remember { mutableStateMapOf<Long, Boolean>() }
-    var cardId by remember { mutableStateOf(if (debitMode) SmsImporter.matchDebit(debitCards, sender).firstOrNull()?.id else SmsImporter.matchCards(cards, sender).firstOrNull()?.id) }
+    // The card already set for this sender, credit or debit, comes in selected: no second question.
+    val mapped = SmsImporter.matchCards(cards, sender).map { "C:" + it.id } + SmsImporter.matchDebit(debitCards, sender).map { "D:" + it.id }
+    var ref by remember { mutableStateOf(mapped.firstOrNull() ?: "") }
     var query by remember { mutableStateOf("") }
     val shown = messages.filter { query.isBlank() || it.body.contains(query, ignoreCase = true) }
     val picked = messages.filter { selected[it.id] == true }
-    val card = cards.firstOrNull { it.id == cardId }
-    val dCard = debitCards.firstOrNull { it.id == cardId }
+    val card = cards.firstOrNull { "C:" + it.id == ref }
+    val dCard = debitCards.firstOrNull { "D:" + it.id == ref }
 
     Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize()) {
@@ -115,8 +116,7 @@ fun PickMessagesDialog(
                 Text("Tick the messages to import (last 90 days).", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.Center) {
                     Text("Add to card:", Modifier.padding(top = 12.dp, end = 4.dp))
-                    if (debitMode) DebitPicker(debitCards, cardId, "Choose a card") { cardId = it }
-                    else CardPicker(cards, cardId, "Choose a card") { cardId = it }
+                    AnyCardPicker(cards, debitCards, ref) { ref = it }
                     TextButton(onClick = { shown.forEach { selected[it.id] = true } }) { Text("Select all") }
                     TextButton(onClick = { selected.clear() }) { Text("Clear") }
                 }
@@ -148,9 +148,40 @@ fun PickMessagesDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onBack) { Text("Back") }
                     Button(
-                        onClick = { if (debitMode) dCard?.let { onImportDebit?.invoke(it, picked) } else card?.let { onImport(it, picked) } },
+                        onClick = {
+                            if (ref.startsWith("D:")) dCard?.let { onImportDebit?.invoke(it, picked) }
+                            else card?.let { onImport(it, picked) }
+                        },
                         enabled = (card != null || dCard != null) && picked.isNotEmpty()
                     ) { Text("Import ${picked.size} selected") }
+                }
+            }
+        }
+    }
+}
+
+/** One picker for both kinds of card, credit first then debit, so the debit card is never missing. */
+@Composable
+private fun AnyCardPicker(cards: List<Card>, debits: List<DebitCard>, ref: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = when {
+        ref.startsWith("C:") -> cards.firstOrNull { "C:" + it.id == ref }?.let { it.name + (it.last4?.let { l -> " $l" } ?: "") }
+        ref.startsWith("D:") -> debits.firstOrNull { "D:" + it.id == ref }?.let { it.name + (it.last4?.let { l -> " $l" } ?: "") }
+        else -> null
+    }
+    Box {
+        OutlinedButton(onClick = { open = true }) { Text(label ?: "Choose a card") }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (cards.isNotEmpty()) {
+                Text("Credit", Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                cards.forEach { c ->
+                    DropdownMenuItem(text = { Text(c.name + (c.last4?.let { " $it" } ?: "")) }, onClick = { onSelect("C:" + c.id); open = false })
+                }
+            }
+            if (debits.isNotEmpty()) {
+                Text("Debit", Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                debits.forEach { d ->
+                    DropdownMenuItem(text = { Text(d.name + (d.last4?.let { " $it" } ?: "")) }, onClick = { onSelect("D:" + d.id); open = false })
                 }
             }
         }
