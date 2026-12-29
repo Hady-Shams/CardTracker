@@ -39,6 +39,35 @@ class NotifListener : NotificationListenerService() {
     }
 }
 
+/**
+ * The last few notifications that reached the app, from any ticked app, whether or not they became
+ * an expense. Kept in its own file so it stays out of the backup, and never more than [KEEP] long.
+ */
+object NotifLog {
+    private const val KEEP = 5
+    private fun p(c: Context) = c.getSharedPreferences("notiflog", Context.MODE_PRIVATE)
+
+    data class Entry(val app: String, val at: Long, val text: String)
+
+    fun add(c: Context, app: String, text: String) {
+        save(c, (listOf(Entry(app, System.currentTimeMillis(), text)) + all(c)).take(KEEP))
+    }
+
+    fun all(c: Context): List<Entry> = try {
+        val a = org.json.JSONArray(p(c).getString("log", "[]") ?: "[]")
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            Entry(o.optString("app"), o.optLong("at"), o.optString("text"))
+        }
+    } catch (_: Exception) { emptyList() }
+
+    private fun save(c: Context, l: List<Entry>) {
+        val a = org.json.JSONArray()
+        l.forEach { e -> a.put(org.json.JSONObject().put("app", e.app).put("at", e.at).put("text", e.text)) }
+        p(c).edit().putString("log", a.toString()).apply()
+    }
+}
+
 object NotifReader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -65,6 +94,12 @@ object NotifReader {
         val body = listOf(title.trim(), text.trim()).filter { it.isNotEmpty() }.joinToString("\n")
         if (body.isBlank()) return
         if (!Prefs.notifOn(c).contains(pkg)) return
+        // Recorded before any decision about it, so a notification that never becomes an expense still
+        // shows in the log. A one-time code is the one thing not kept in full: it is logged as a marker.
+        val label = runCatching {
+            c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        NotifLog.add(c, label, if (looksLikeCode(body)) "[one-time code, not kept]" else body)
         if (!looksLikeCode(body)) Prefs.addSample(c, pkg, body)
         val app = c.applicationContext
         val at = if (posted > 0) posted else System.currentTimeMillis()

@@ -138,10 +138,12 @@ fun SourceNavRow(title: String, sub: String, onOpen: () -> Unit) {
 fun NotifAccessRow(toast: (String) -> Unit, onOpen: () -> Unit = {}) {
     val ctx = LocalContext.current
     var granted by remember { mutableStateOf(NotifReader.granted(ctx)) }
+    var log by remember { mutableStateOf(NotifLog.all(ctx)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val now = NotifReader.granted(ctx)
         if (now && !granted) NotifReader.rebind(ctx)
         granted = now
+        log = NotifLog.all(ctx)
     }
     Row(Modifier.fillMaxWidth().clickable { onOpen() }.padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -157,6 +159,37 @@ fun NotifAccessRow(toast: (String) -> Unit, onOpen: () -> Unit = {}) {
             color = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
         )
         Text("\u203A", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp))
+    }
+    // What actually arrived, newest first, so a notification that never became an expense can be read
+    // and copied. Reading this never imports anything.
+    Text("Recent notifications", style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+    if (log.isEmpty()) {
+        Text(
+            "No notifications have been seen yet. Each one from a ticked app shows here the moment it arrives, whether or not it becomes an expense.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    log.forEach { e ->
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(16.dp)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(e.app, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
+                Text(
+                    java.time.Instant.ofEpochMilli(e.at).atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM HH:mm", java.util.Locale.ENGLISH)),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(e.text, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                clip.setText(androidx.compose.ui.text.AnnotatedString(e.text))
+                toast("Copied")
+            }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("Copy") }
+        }
     }
     HorizontalDivider()
 }
